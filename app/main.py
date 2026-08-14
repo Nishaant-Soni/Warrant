@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="Autonomous Research Analyst", lifespan=lifespan)
+app = FastAPI(title="Warrant", lifespan=lifespan)
 # Rate limiting (slowapi): the limiter is referenced by the per-route @limiter.limit
 # decorators via app.state, and the handler turns a tripped limit into a 429 JSON response.
 # (No Retry-After / X-RateLimit-* headers — headers_enabled isn't set on the Limiter.)

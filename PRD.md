@@ -1,4 +1,4 @@
-# Product Requirements Document — Autonomous Research Analyst
+# Product Requirements Document — Warrant
 
 **One-liner:** A multi-agent system that takes a research question, plans an investigation, gathers evidence from the web and a private document corpus, critiques and fact-checks its own findings, and produces a fully cited report. *"Perplexity + Deep Research + a diligent analyst intern."*
 

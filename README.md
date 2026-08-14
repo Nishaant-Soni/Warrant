@@ -1,4 +1,6 @@
-# Autonomous Research Analyst
+# Warrant
+
+*A claim is only as good as what warrants it.*
 
 A production-grade multi-agent system that accepts a research question, plans an investigation, gathers evidence from the live web and a private document corpus, critiques and fact-checks its own findings, and delivers a fully cited Markdown report.
 
@@ -95,6 +97,9 @@ flowchart TD
 Requires Docker and a `.env` file with your keys (copy from `.env.example`):
 
 ```bash
+git clone https://github.com/Nishaant-Soni/Warrant.git
+cd Warrant
+
 cp .env.example .env          # fill in OPENAI_API_KEY, TAVILY_API_KEY, and JWT_SECRET
 docker compose up --build
 ```
@@ -175,6 +180,10 @@ Prompt injection can't be fully *prevented* (an LLM reads whatever lands in its 
 Run the DB in Docker, the backend and frontend on the host for hot-reload:
 
 ```bash
+# ── Clone ────────────────────────────────────────────────────────────────────
+git clone https://github.com/Nishaant-Soni/Warrant.git
+cd Warrant
+
 # ── Backend ──────────────────────────────────────────────────────────────────
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
@@ -271,7 +280,7 @@ All settings from environment variables / `.env` (see [`.env.example`](./.env.ex
 | `OPENAI_API_KEY` | — | LLM agents + Ragas judge |
 | `TAVILY_API_KEY` | — | Web search (Researcher node + live test) |
 | `LANGSMITH_API_KEY` | *(optional)* | Enable LangSmith tracing |
-| `LANGSMITH_PROJECT` | `autonomous-research-analyst` | LangSmith project name |
+| `LANGSMITH_PROJECT` | `warrant` | LangSmith project name |
 | `LLM_TIMEOUT_SECONDS` | `120` | Per-call LLM hang ceiling |
 | `LLM_MAX_RETRIES` | `2` | LLM retries on transient errors |
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Local sentence-transformer (384-dim) |

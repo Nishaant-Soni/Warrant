@@ -1,7 +1,7 @@
 [project]
-name = "autonomous-research-analyst"
+name = "warrant"
 version = "0.1.0"
-description = "Multi-agent autonomous research analyst (see PRD.md)"
+description = "Warrant — multi-agent research analyst that cites its sources (see PRD.md)"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",

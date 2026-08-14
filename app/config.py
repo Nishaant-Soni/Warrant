@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     tavily_api_key: str = ""
     langsmith_api_key: str = ""
-    langsmith_project: str = "autonomous-research-analyst"
+    langsmith_project: str = "warrant"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     max_iterations: int = 2
     llm_timeout_seconds: float = 120.0

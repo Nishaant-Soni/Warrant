@@ -73,7 +73,7 @@ export function LoginPage() {
                 </svg>
               </div>
               <div>
-                <p className="eyebrow">Autonomous Research Analyst</p>
+                <p className="eyebrow">Warrant</p>
                 <p className="mt-1 text-sm text-slate-400">Professional multi-agent research workspace</p>
               </div>
             </div>
