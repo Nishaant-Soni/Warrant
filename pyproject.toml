@@ -29,7 +29,11 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
-    "ruff>=0.6",
+    # Upper bound is deliberate: ruff's *defaults* change between minor releases, and CI
+    # reinstalls from scratch on every run. The [tool.ruff] section below pins the rule set
+    # so the gate no longer depends on the version, but the bound stops a future release
+    # from silently changing the formatter or file discovery too.
+    "ruff>=0.6,<0.17",
 ]
 # Eval-harness-only (host-side). NOT in the Docker image, NOT in runtime deps.
 # `pip install -e ".[eval]"` to run the Ragas Score stage.
@@ -46,3 +50,18 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+# Ruff was previously unconfigured, so `ruff check .` enforced whatever the installed
+# version happened to default to — which is why CI (fresh install, ruff 0.16) failed on 42
+# rules that a local ruff 0.15 never raised. Pinning the selection makes the gate mean the
+# same thing on every machine and every version.
+[tool.ruff]
+target-version = "py311"
+# Ruff 0.16 began formatting Python code blocks inside Markdown, pulling PRD.md and the
+# docs/ notes into `ruff format --check`. Prose is not part of this lint gate.
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+# The set `ruff check .` has effectively enforced for this project's whole history
+# (ruff's classic default): pycodestyle errors + Pyflakes.
+select = ["E4", "E7", "E9", "F"]
