@@ -128,6 +128,7 @@ export interface ResearchDetail {
   faithfulness: number | null;
   answer_relevancy: number | null;
   hallucination_rate: number | null;
+  metrics_pending: boolean;
   error: string | null;
 }
 

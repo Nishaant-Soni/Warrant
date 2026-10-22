@@ -45,6 +45,91 @@ def test_list_research_rejects_zero_or_negative_limit(override_auth):
     assert client.get("/research", params={"limit": -5}).status_code == 422
 
 
+def _pending(completed_ago_s, faithfulness=None, answer_relevancy=None, report=True):
+    # Transient (never-added) ORM objects: no DB needed.
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.research import _metrics_pending
+    from app.db.models import Report, ResearchSession
+
+    now = datetime.now(timezone.utc)
+    session = ResearchSession(
+        completed_at=None
+        if completed_ago_s is None
+        else now - timedelta(seconds=completed_ago_s)
+    )
+    rep = (
+        Report(faithfulness=faithfulness, answer_relevancy=answer_relevancy)
+        if report
+        else None
+    )
+    return _metrics_pending(session, rep, now)
+
+
+def test_metrics_pending_while_unscored_inside_window():
+    assert _pending(completed_ago_s=5) is True
+
+
+def test_metrics_not_pending_once_window_passes():
+    # The cap: an unscored report stops being "pending" so the UI stops polling.
+    from app.api.research import _SCORING_WINDOW
+
+    assert _pending(completed_ago_s=_SCORING_WINDOW.total_seconds() + 1) is False
+
+
+def test_metrics_not_pending_once_any_score_lands():
+    assert _pending(completed_ago_s=5, faithfulness=0.9) is False
+    assert _pending(completed_ago_s=5, answer_relevancy=0.8) is False
+
+
+def test_metrics_not_pending_without_report_or_completion_time():
+    assert _pending(completed_ago_s=5, report=False) is False
+    assert _pending(completed_ago_s=None) is False
+
+
+@requires_db
+def test_get_research_reports_metrics_pending_then_scores(override_auth):
+    from datetime import datetime, timezone
+
+    from app.db.models import Report, ResearchSession
+    from app.db.session import SessionLocal
+    from tests.conftest import FAKE_USER_ID
+
+    with SessionLocal() as db:
+        session = ResearchSession(
+            question="Q",
+            status="done",
+            user_id=FAKE_USER_ID,
+            completed_at=datetime.now(timezone.utc),
+        )
+        db.add(session)
+        db.flush()
+        db.add(Report(session_id=session.id, report_md="# R", citations_valid=True))
+        db.commit()
+        session_id = session.id
+
+    client = TestClient(app)
+
+    # Just finished, not yet scored: pending, no values.
+    body = client.get(f"/research/{session_id}").json()
+    assert body["metrics_pending"] is True
+    assert body["faithfulness"] is None
+
+    # Background scorer lands: values returned, no longer pending.
+    with SessionLocal() as db:
+        report = db.query(Report).filter_by(session_id=session_id).one()
+        report.faithfulness = 0.95
+        report.answer_relevancy = 0.9
+        report.hallucination_rate = 0.05
+        db.commit()
+
+    body = client.get(f"/research/{session_id}").json()
+    assert body["metrics_pending"] is False
+    assert body["faithfulness"] == 0.95
+    assert body["answer_relevancy"] == 0.9
+    assert body["hallucination_rate"] == 0.05
+
+
 @requires_db
 def test_stream_drains_queue_events(override_auth):
     from app.api.progress import create_queue, remove_queue

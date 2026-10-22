@@ -67,10 +67,7 @@ def test_unresolved_reference_drops_its_sentence_and_report_is_self_consistent()
     assert "Fabricated claim" not in result.cleaned_report
     assert "[ev:" not in result.cleaned_report
     # the cleaned report re-resolves cleanly (no unresolved refs remain)
-    assert (
-        validate_citations(result.cleaned_report, _web_evidence(2)).citations_valid
-        is True
-    )
+    assert validate_citations(result.cleaned_report, _web_evidence(2)).unresolved == []
 
 
 def test_sentence_with_both_valid_and_orphan_ref_is_dropped_then_renumbered():
@@ -123,6 +120,110 @@ def test_abbreviation_protection_handles_multiple_forms_in_one_line():
         in result.cleaned_report
     )
     assert "Bad" not in result.cleaned_report
+
+
+def test_colonless_tokens_from_a_real_run_are_repaired_not_passed_through():
+    # Verbatim shape of a real Writer output (session 4): `[ev0]` instead of `[ev:0]`.
+    # Before the fix these matched nothing: raw tokens reached the UI, no `## Sources` was
+    # built, and the report was still marked citations_valid=True.
+    report = (
+        "Chunking in RAG is a preprocessing and indexing choice that directly shapes "
+        "retrieval quality [ev0][ev2].\n"
+        "The strongest default for general text is recursive character splitting "
+        "[ev5][ev1]."
+    )
+    result = validate_citations(report, _web_evidence(6))
+
+    assert "[ev" not in result.cleaned_report
+    assert "retrieval quality [1][2]." in result.cleaned_report
+    assert "character splitting [3][4]." in result.cleaned_report
+    assert (
+        "## Sources\n[1] https://e0.example\n[2] https://e2.example\n"
+        "[3] https://e5.example\n[4] https://e1.example" in result.cleaned_report
+    )
+    assert result.stripped_fraction == 0.0  # repaired, nothing dropped
+    assert result.low_confidence is False
+    assert result.citations_valid is False  # the Writer didn't follow the format
+
+
+def test_other_near_miss_variants_are_normalized():
+    report = "A [ev 0]. B [EV:1]. C [ev-2]. D [ev: 3 ]. E [ev:4]."
+    result = validate_citations(report, _web_evidence(5))
+
+    assert "[ev" not in result.cleaned_report.lower()
+    for n, letter in enumerate("ABCDE", start=1):
+        assert f"{letter} [{n}]." in result.cleaned_report
+
+
+def test_exact_format_counts_as_valid_and_is_not_a_repair():
+    result = validate_citations("A [ev:0]. B [ev:1].", _web_evidence(2))
+    assert result.citations_valid is True
+    assert result.low_confidence is False
+
+
+def test_unreadable_citation_token_drops_its_sentence():
+    # A multi-index bracket can't be read as one `[ev:i]`; fail safe like an orphan.
+    report = "Readable claim [ev:0]. Unreadable claim [ev:0, ev:1]."
+    result = validate_citations(report, _web_evidence(2))
+
+    assert "Unreadable claim" not in result.cleaned_report
+    assert "Readable claim [1]." in result.cleaned_report
+    assert result.stripped_fraction == 0.5
+    assert result.citations_valid is False
+    assert "[ev" not in result.cleaned_report
+
+
+def test_report_with_no_citations_is_flagged(caplog):
+    report = "## Executive Summary\nA claim with no citation at all."
+    with caplog.at_level(logging.WARNING):
+        result = validate_citations(report, _web_evidence(2))
+
+    assert result.citations_valid is False
+    assert result.low_confidence is True
+    assert "## Sources" not in result.cleaned_report
+    assert any("no citations" in r.message for r in caplog.records)
+
+
+def test_bare_display_marker_from_writer_drops_its_sentence():
+    # The Writer must cite with [ev:i]; a bare [n] resolves to nothing, and the UI would
+    # render it as a clickable citation. Fail safe: the sentence goes, like an orphan.
+    report = "Grounded claim [ev:0]. Pseudo-cited claim [1]. Mixed claim [ev:1][2]."
+    result = validate_citations(report, _web_evidence(2))
+
+    assert "Pseudo-cited claim" not in result.cleaned_report
+    assert "Mixed claim" not in result.cleaned_report  # dropped even with a valid ref
+    assert "Grounded claim [1]." in result.cleaned_report
+    assert "## Sources\n[1] https://e0.example" in result.cleaned_report
+    assert result.stripped_fraction == 2 / 3
+    assert result.low_confidence is True
+    assert result.citations_valid is False
+
+
+def test_report_cited_only_with_bare_markers_ends_uncited():
+    report = "First claim [1]. Second claim [2]."
+    result = validate_citations(report, _web_evidence(2))
+
+    assert "claim" not in result.cleaned_report
+    assert result.stripped_fraction == 1.0
+    assert result.low_confidence is True
+    assert result.citations_valid is False
+
+
+def test_indexing_brackets_are_not_mistaken_for_citations():
+    report = "The first chunk is `chunks[0]` and arr[12] is the last [ev:0]."
+    result = validate_citations(report, _web_evidence(1))
+
+    assert "`chunks[0]` and arr[12] is the last [1]." in result.cleaned_report
+    assert result.citations_valid is True
+    assert result.stripped_fraction == 0.0
+
+
+def test_bracketed_words_starting_with_ev_are_left_alone():
+    report = "See the [evidence] and [events] notes [ev:0]."
+    result = validate_citations(report, _web_evidence(1))
+
+    assert "See the [evidence] and [events] notes [1]." in result.cleaned_report
+    assert result.citations_valid is True
 
 
 def test_render_source_line_for_web_and_rag():

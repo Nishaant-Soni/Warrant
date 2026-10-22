@@ -4,6 +4,7 @@ import {
   getResearch,
   openResearchStream,
   type EvidenceItem,
+  type ResearchDetail,
 } from "../lib/api";
 import { refreshTokens } from "../lib/authFetch";
 import { ReportMarkdown } from "./ReportMarkdown";
@@ -18,6 +19,66 @@ const STAGES = [
 ];
 
 const TERMINAL = new Set(["done", "failed"]);
+
+// Ragas scores land on the report a few seconds after the run finishes. Re-poll while the
+// API says they're still pending; the API ends the wait (metrics_pending=false) after a
+// fixed window, so polling is always capped.
+const METRICS_POLL_MS = 3000;
+
+type MetricsState =
+  | { kind: "pending" }
+  | { kind: "ready"; detail: ResearchDetail }
+  | { kind: "unavailable" };
+
+function metricsStateOf(res: ResearchDetail): MetricsState {
+  if (res.faithfulness != null || res.answer_relevancy != null) {
+    return { kind: "ready", detail: res };
+  }
+  return res.metrics_pending ? { kind: "pending" } : { kind: "unavailable" };
+}
+
+function formatPct(v: number | null): string {
+  return v == null ? "—" : `${(v * 100).toFixed(1)}%`;
+}
+
+function MetricsRow({ state }: { state: MetricsState }) {
+  if (state.kind === "pending") {
+    return (
+      <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
+        Scoring report quality…
+      </p>
+    );
+  }
+  if (state.kind === "unavailable") {
+    return (
+      <p className="mt-4 text-xs text-slate-500">Quality scores unavailable for this run.</p>
+    );
+  }
+  const tiles = [
+    { label: "Faithfulness", value: state.detail.faithfulness },
+    { label: "Answer relevancy", value: state.detail.answer_relevancy },
+    { label: "Hallucination rate", value: state.detail.hallucination_rate },
+  ];
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-2">
+        {tiles.map((t) => (
+          <div
+            key={t.label}
+            className="rounded-2xl border border-white/8 bg-white/[0.03] px-4 py-2"
+          >
+            <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500">{t.label}</p>
+            <p className="mt-1 text-lg font-semibold text-white">{formatPct(t.value)}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] text-slate-500">
+        Ragas LLM-judge scores, computed after the run.
+      </p>
+    </div>
+  );
+}
 
 function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem[] {
   const sourcesMatch = reportMd.match(/^##\s*Sources\s*\n([\s\S]*)$/im);
@@ -221,6 +282,7 @@ export function ResearchPanel({ sessionId }: Props) {
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [reportLoading, setReportLoading] = useState(false);
   const [highlightN, setHighlightN] = useState<number | null>(null);
+  const [metrics, setMetrics] = useState<MetricsState | null>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const esRef = useRef<EventSource | null>(null);
 
@@ -228,6 +290,24 @@ export function ResearchPanel({ sessionId }: Props) {
     let terminalReceived = false;
     let cancelled = false;
     let reconnectAttempted = false;
+    let metricsTimer: ReturnType<typeof setTimeout> | undefined;
+
+    function pollMetrics() {
+      metricsTimer = setTimeout(() => {
+        getResearch(sessionId)
+          .then((res) => {
+            if (cancelled) return;
+            const next = metricsStateOf(res);
+            setMetrics(next);
+            if (next.kind === "pending") pollMetrics();
+          })
+          .catch(() => {
+            // Stop rather than retry forever: an unreadable response can't tell us
+            // whether scoring is still pending, and the poll must stay bounded.
+            if (!cancelled) setMetrics({ kind: "unavailable" });
+          });
+      }, METRICS_POLL_MS);
+    }
 
     function connect() {
       const es = openResearchStream(sessionId);
@@ -259,6 +339,9 @@ export function ResearchPanel({ sessionId }: Props) {
               setCitationsValid(res.citations_valid ?? null);
               setLowConfidence(res.low_confidence ?? null);
               setEvidence(md ? buildCitedEvidence(md, evs) : evs);
+              const initial = metricsStateOf(res);
+              setMetrics(initial);
+              if (initial.kind === "pending") pollMetrics();
             })
             .catch(() => {
               if (!cancelled) setStreamError("Failed to load report");
@@ -288,6 +371,7 @@ export function ResearchPanel({ sessionId }: Props) {
 
     return () => {
       cancelled = true;
+      clearTimeout(metricsTimer);
       esRef.current?.close();
       esRef.current = null;
     };
@@ -373,6 +457,7 @@ export function ResearchPanel({ sessionId }: Props) {
                 Review the finished brief below. Numbered citations on the page map directly to the
                 evidence rail on the right.
               </p>
+              {metrics && <MetricsRow state={metrics} />}
             </div>
 
             <div className="px-6 py-6">

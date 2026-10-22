@@ -58,9 +58,20 @@ def _drain(queue):
     return items
 
 
+def _record_scoring(monkeypatch) -> list:
+    """Replace the background Ragas scorer with a recorder, so runner tests never make
+    real judge calls (ragas + a real key may be present in a dev env)."""
+    from app.graph import runner
+
+    calls: list = []
+    monkeypatch.setattr(runner, "_schedule_scoring", lambda *args: calls.append(args))
+    return calls
+
+
 @requires_db
 def test_run_research_drives_status_persists_and_emits(monkeypatch):
     _stub_nodes(monkeypatch)
+    scoring_calls = _record_scoring(monkeypatch)
     from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import Report, ResearchSession
     from app.db.session import SessionLocal
@@ -68,6 +79,7 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
 
     session_id = _new_session()
     queue: asyncio.Queue = asyncio.Queue()
+    finals: list = []
 
     async def _body():
         async with checkpointer_cm() as checkpointer:
@@ -75,6 +87,7 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
             final = await run_research(session_id, "Q", checkpointer, queue=queue)
             assert final is not None
             assert final["citations_valid"] is True
+            finals.append(final)
 
     asyncio.run(_body())
 
@@ -89,6 +102,9 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
         report = db.query(Report).filter_by(session_id=session_id).one()
         assert report.report_md == "report"
         assert report.citations_valid is True
+
+    # Per-run Ragas scoring is scheduled once, after a successful persist.
+    assert scoring_calls == [(session_id, "Q", finals[0]["evidence"], "report")]
 
     # Progress queue: per-node events, a terminal done, then the None sentinel last.
     items = _drain(queue)
@@ -203,6 +219,7 @@ def test_run_research_records_failure(monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(build, "critic_node", _boom)
+    scoring_calls = _record_scoring(monkeypatch)
 
     from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import ResearchSession
@@ -233,3 +250,4 @@ def test_run_research_records_failure(monkeypatch):
     failed = [it for it in items if it and it.get("status") == "failed"]
     assert failed and failed[0]["error"] == _GENERIC_RUN_ERROR
     assert items[-1] is None
+    assert scoring_calls == []  # a failed run is never scored

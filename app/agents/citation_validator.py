@@ -16,7 +16,17 @@ is dropped if it contains *any* unresolved reference, even alongside a valid one
 Self-consistent by construction: we strip orphan sentences first, *then* number + render over
 what remains — so the cleaned report always has contiguous `[1..k]` markers, a matching sources
 list, and re-resolves cleanly, with no second LLM pass (the graph stays linear, 2.7).
-`citations_valid` records whether the *original* report was free of unresolved references.
+
+Format drift: the Writer occasionally emits near-miss tokens (`[ev0]`, `[ev 0]`, `[EV:0]`).
+These are first normalized to `[ev:i]`. Any `[ev…]`-like token that still can't be read
+(e.g. `[ev:0, ev:3]`) is treated like an orphan and its sentence dropped — an unreadable
+citation must never pass through as if the sentence were clean. The same goes for bare
+display-style markers (`[1]`) in the Writer's output: display numbers are assigned only here,
+so a `[n]` from the Writer resolves to nothing (and the UI would render it as a citation).
+
+`citations_valid` records whether the Writer's *original* report followed the format with every
+reference resolving and at least one citation present. A report that ends up with no citations
+at all is also flagged `low_confidence`.
 """
 
 import logging
@@ -29,6 +39,15 @@ from app.models.evidence import Evidence
 logger = logging.getLogger(__name__)
 
 _REF_RE = re.compile(r"\[ev:(\d+)\]")
+# Near-miss single-index variants the Writer has been seen to emit (`[ev0]`), plus the
+# obvious siblings (`[ev 0]`, `[EV:0]`, `[ev-0]`, `[ev: 0 ]`). Normalized to `[ev:i]`.
+_LOOSE_REF_RE = re.compile(r"\[\s*ev\s*[:#_-]?\s*(\d+)\s*\]", re.IGNORECASE)
+# Anything that looks like an evidence citation: `[ev` not followed by a letter, so ordinary
+# bracketed words like "[evidence]" are not caught. Used to find unreadable leftovers.
+_EV_TOKEN_RE = re.compile(r"\[\s*ev(?![a-z])[^\]\n]*\]", re.IGNORECASE)
+# A display-style marker the Writer must never emit. Not preceded by a word character, so
+# indexing like `chunks[0]` in prose or inline code is not caught.
+_BARE_NUM_RE = re.compile(r"(?<!\w)\[\d+\]")
 # Sentence boundary: a `.`/`!`/`?` followed by whitespace. Deterministic and body-only.
 # Naked, this splits on internal periods in common abbreviations (e.g. "U.S.") and would
 # leave dangling fragments after stripping. We pre-protect a small list of abbreviations
@@ -75,9 +94,7 @@ _SOURCES_HEADING = "## Sources"
 
 @dataclass
 class CitationReport:
-    citations_valid: (
-        bool  # was the *original* report free of unresolved `[ev:i]` references?
-    )
+    citations_valid: bool  # original: exact format, all resolve, ≥1 citation?
     cleaned_report: (
         str  # self-consistent report: contiguous `[1..k]` markers + `## Sources`
     )
@@ -96,33 +113,63 @@ def render_source_line(n: int, ev: Evidence) -> str:
 
 def validate_citations(report_md: str, evidence: list[Evidence]) -> CitationReport:
     n = len(evidence)
+    report_md, repaired = _normalize_refs(report_md)
+    if repaired:
+        logger.warning(
+            "Citation validator normalized %d malformed citation token(s).", repaired
+        )
     refs = [int(m) for m in _REF_RE.findall(report_md)]
     unresolved = sorted({i for i in refs if not (0 <= i < n)})
 
     body, _ = _split_at_sources(
         report_md
     )  # we own the sources block; drop any the model added
+    unreadable = _unreadable_tokens(body)
 
     stripped_fraction = 0.0
-    if unresolved:
+    if unresolved or unreadable:
         body, stripped_fraction = _strip_orphan_sentences(body, valid_max=n)
 
     cleaned = _renumber_and_attach_sources(body, evidence)
+    uncited = _REF_RE.search(body) is None
 
-    low_confidence = stripped_fraction > _LOW_CONFIDENCE_THRESHOLD
-    if low_confidence:
+    if stripped_fraction > _LOW_CONFIDENCE_THRESHOLD:
         logger.warning(
             "Citation validator stripped %.0f%% of cited claims; cleaned report may be thin.",
             stripped_fraction * 100,
         )
+    if uncited:
+        logger.warning("Citation validator found no citations in the report.")
 
     return CitationReport(
-        citations_valid=not unresolved,
+        citations_valid=bool(refs) and not (unresolved or unreadable or repaired),
         cleaned_report=cleaned,
         unresolved=unresolved,
         stripped_fraction=stripped_fraction,
-        low_confidence=low_confidence,
+        low_confidence=stripped_fraction > _LOW_CONFIDENCE_THRESHOLD or uncited,
     )
+
+
+def _normalize_refs(report_md: str) -> tuple[str, int]:
+    """Rewrite near-miss citation tokens to the exact `[ev:i]` form. Returns the text and
+    how many tokens actually changed (already-exact tokens don't count as repairs)."""
+    repaired = 0
+
+    def _fix(m: re.Match[str]) -> str:
+        nonlocal repaired
+        exact = f"[ev:{int(m.group(1))}]"
+        if m.group(0) != exact:
+            repaired += 1
+        return exact
+
+    return _LOOSE_REF_RE.sub(_fix, report_md), repaired
+
+
+def _unreadable_tokens(text: str) -> list[str]:
+    """`[ev…]`-like tokens that are not an exact `[ev:i]`, plus bare `[n]` markers (run on
+    the Writer's text after normalization, before renumbering)."""
+    malformed = [t for t in _EV_TOKEN_RE.findall(text) if not _REF_RE.fullmatch(t)]
+    return malformed + _BARE_NUM_RE.findall(text)
 
 
 def _split_at_sources(report_md: str) -> tuple[str, str]:
@@ -152,25 +199,28 @@ def _split_sentences(line: str) -> list[str]:
 
 
 def _strip_orphan_sentences(body: str, valid_max: int) -> tuple[str, float]:
-    """Drop every sentence carrying an unresolved `[ev:i]` reference. Operate per line so
-    Markdown structure (headers, list items, blank lines) is preserved; within a line the
-    *sentence* is the unit. Returns the cleaned body and the fraction of cited sentences dropped.
+    """Drop every sentence carrying an unresolved `[ev:i]` reference, an unreadable `[ev…]`
+    token, or a bare `[n]` marker. Operate per line so Markdown structure (headers, list items, blank lines)
+    is preserved; within a line the *sentence* is the unit. Returns the cleaned body and the
+    fraction of cited sentences dropped.
     """
     total_cited = 0
     dropped_cited = 0
     out_lines: list[str] = []
 
     for line in body.split("\n"):
-        if "[ev:" not in line:  # no reference possible — keep verbatim
+        if not (_EV_TOKEN_RE.search(line) or _BARE_NUM_RE.search(line)):
+            # no reference possible — keep verbatim
             out_lines.append(line)
             continue
 
         kept: list[str] = []
         for sentence in _split_sentences(line):
             refs = [int(m) for m in _REF_RE.findall(sentence)]
-            if refs:
+            unreadable = _unreadable_tokens(sentence)
+            if refs or unreadable:
                 total_cited += 1
-                if any(not (0 <= i < valid_max) for i in refs):
+                if unreadable or any(not (0 <= i < valid_max) for i in refs):
                     dropped_cited += (
                         1  # fail safe: drop even if it also carries a valid ref
                     )

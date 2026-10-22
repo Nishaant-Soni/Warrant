@@ -203,7 +203,7 @@ async def run_research(
             _persist_result(
                 session_id, final
             )  # propagates to outer handler if it fails again
-        # _schedule_scoring(session_id, question, final["evidence"], final["report_md"])
+        _schedule_scoring(session_id, question, final["evidence"], final["report_md"])
         _emit(queue, {"status": "done"})
         return final
     except Exception:

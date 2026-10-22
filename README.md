@@ -88,7 +88,19 @@ flowchart TD
 | **Researcher** | Tool-using loop over `web_search` + `rag_retrieve`; returns structured `Evidence` |
 | **Critic** | LLM-as-judge emitting a groundedness score + coverage gaps |
 | **Writer** | Synthesizes a Markdown report citing evidence by `[ev:i]` markers |
-| **Citation Validator** | Drops unsupported claims, assigns final `[1..k]` numbering + sources list |
+| **Citation Validator** | Drops unsupported claims, assigns final `[1..k]` numbering + sources list; repairs near-miss citation tokens and flags uncited reports (see below) |
+
+**How the Citation Validator handles the Writer's citations** (pure code, no LLM):
+
+| Writer output | What happens |
+|---|---|
+| Exact `[ev:i]`, index in range | Renumbered to `[1..k]`; `## Sources` built to match |
+| Near-miss token: `[ev0]`, `[ev 0]`, `[EV:0]`, `[ev-0]` | Repaired to `[ev:i]`, then handled as above |
+| `[ev:i]` pointing past the evidence list | Whole sentence dropped |
+| Unreadable `[ev…]` token (e.g. `[ev:0, ev:3]`) or a bare `[n]` | Whole sentence dropped (display numbers are assigned only by the validator) |
+| No citations survive | Report flagged `low_confidence`; no `## Sources` |
+
+`citations_valid` is `true` only if the Writer's original output used the exact `[ev:i]` format, every index resolved, and at least one citation was present. `low_confidence` is set when more than half the cited sentences were dropped, or when none remain.
 
 ---
 
@@ -135,7 +147,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Reliability** | ✅ | Per-call timeouts + retries, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 16-item golden dataset, self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
 | **Critic tuning** | ✅ | 3-arm A/B; tightened gate cuts hallucination 5.5% → 4.1% at near-OFF cost |
-| **React UI** | ✅ | SSE-driven progress timeline, Markdown report, evidence inspector with citation-click-to-scroll, recent-runs sidebar |
+| **React UI** | ✅ | SSE-driven progress timeline, Markdown report, evidence inspector with citation-click-to-scroll, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
 | **Authentication** | ✅ | JWT httpOnly cookies (access + refresh); rotation backed by `refresh_tokens` table; per-user data isolation (sessions, documents, fail-closed RAG scoping); React login/signup UI with transparent auto-refresh |
 
 ---
@@ -154,9 +166,11 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | `POST` | `/documents/upload` | required | Ingest a file (`.txt` / `.md` / `.pdf`, ≤ 5 MB) |
 | `POST` | `/research` | required | Start an async run; returns `session_id` immediately (202) |
 | `GET` | `/research?limit=N` | required | List the authenticated user's recent runs |
-| `GET` | `/research/{id}` | required | Poll status; returns report + `citations_valid` + `low_confidence` once done |
+| `GET` | `/research/{id}` | required | Poll status; returns report + `citations_valid` + `low_confidence` once done, plus live quality scores (`metrics_pending` is `true` while they're still being computed) |
 | `GET` | `/research/{id}/evidence` | required | Structured evidence for a session |
 | `GET` | `/research/{id}/stream` | required | SSE stream of per-agent progress |
+
+**Live quality scores.** After each run finishes, a background task scores the report with Ragas (faithfulness, answer relevancy, and hallucination rate = 1 − faithfulness) using an LLM judge, and saves the scores on the report. Scores usually arrive within ~5–15 s. The UI re-polls `GET /research/{id}` every 3 s only while `metrics_pending` is `true`. The server ends the wait 90 s after completion, so polling is always capped, and the UI then shows "Quality scores unavailable." Scoring needs the `[eval]` dependencies (installed in the Docker image; locally, `pip install -e ".[eval]"`) and adds a few judge calls of OpenAI cost per run. Context recall needs reference answers, so it exists only in the offline eval harness.
 
 **Rate limiting.** The write endpoints are rate-limited (`slowapi`), keyed per authenticated user when logged in and per IP otherwise; a tripped limit returns `429`. Read-only GETs (status poll, SSE stream, list) are intentionally unlimited so the UI's polling isn't throttled. Limits: `POST /research` 10/min, `POST /documents[/upload]` 20/min (per user); `POST /auth/login` 10/min, `POST /auth/register` 5/min (per IP). Toggle with `RATE_LIMIT_ENABLED` (default on). Storage is in-process (single container); Redis is the multi-worker scale path.
 
@@ -249,13 +263,15 @@ RUN_DB_TESTS=1 RUN_MODEL_TESTS=1 RUN_WEB_TESTS=1 RUN_LLM_TESTS=1 pytest -q
 | `RUN_WEB_TESTS=1` | Live Tavily web-search test (needs `TAVILY_API_KEY`) |
 | `RUN_LLM_TESTS=1` | Live LLM call via Planner (needs `OPENAI_API_KEY`) |
 
+> **`RUN_DB_TESTS=1` wipes your local app data.** The tests use the database in `DATABASE_URL` (the same `research` database the app uses) and `TRUNCATE` the users, documents, chunks, sessions, evidence and reports tables before each test. LangGraph's checkpoint tables are *not* truncated. Back up anything you care about first, or point `DATABASE_URL` at a separate test database.
+
 Frontend checks:
 
 ```bash
 cd frontend
 npm run typecheck   # tsc --noEmit, must be clean
 npm run lint        # ESLint (typescript-eslint + react-hooks)
-npm run test        # vitest unit tests (time helper + api layer)
+npm run test        # vitest: time helper, api layer, safe report rendering, auth context, live-metrics polling
 npm run build       # production bundle
 ```
 

@@ -1,0 +1,143 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ResearchDetail } from "../lib/api";
+
+// The panel's network layer is mocked; only its polling behaviour is under test.
+const api = vi.hoisted(() => ({
+  getResearch: vi.fn(),
+  getEvidence: vi.fn(),
+  openResearchStream: vi.fn(),
+}));
+vi.mock("../lib/api", () => api);
+vi.mock("../lib/authFetch", () => ({ refreshTokens: vi.fn() }));
+
+import { ResearchPanel } from "./ResearchPanel";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+interface FakeStream {
+  onmessage: ((e: { data: string }) => void) | null;
+  onerror: (() => void) | null;
+  close: () => void;
+}
+
+function detail(overrides: Partial<ResearchDetail> = {}): ResearchDetail {
+  return {
+    session_id: 1,
+    status: "done",
+    report_md: "# Report",
+    citations_valid: true,
+    low_confidence: false,
+    faithfulness: null,
+    answer_relevancy: null,
+    hallucination_rate: null,
+    metrics_pending: true,
+    error: null,
+    ...overrides,
+  };
+}
+
+const SCORED = { faithfulness: 0.95, answer_relevancy: 0.9, hallucination_rate: 0.05 };
+
+let container: HTMLDivElement;
+let root: Root;
+let stream: FakeStream;
+
+async function renderDoneRun() {
+  await act(async () => {
+    root.render(<ResearchPanel sessionId={1} />);
+  });
+  await act(async () => {
+    stream.onmessage?.({ data: JSON.stringify({ status: "done" }) });
+  });
+}
+
+async function advancePoll() {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  stream = { onmessage: null, onerror: null, close: vi.fn() };
+  api.openResearchStream.mockReturnValue(stream);
+  api.getEvidence.mockResolvedValue([]);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+
+describe("ResearchPanel live metrics", () => {
+  it("polls while pending, shows the scores, then stops", async () => {
+    api.getResearch
+      .mockResolvedValueOnce(detail()) // report load: not scored yet
+      .mockResolvedValueOnce(detail()) // poll 1: still pending
+      .mockResolvedValueOnce(detail({ ...SCORED, metrics_pending: false })); // poll 2
+    await renderDoneRun();
+    expect(container.textContent).toContain("Scoring report quality");
+
+    await advancePoll();
+    await advancePoll();
+    expect(container.textContent).toContain("Faithfulness");
+    expect(container.textContent).toContain("95.0%");
+    expect(container.textContent).toContain("5.0%");
+    expect(container.textContent).not.toContain("Scoring report quality");
+
+    await advancePoll();
+    expect(api.getResearch).toHaveBeenCalledTimes(3); // no polling once scored
+  });
+
+  it("shows unavailable and stops once the server ends the wait", async () => {
+    api.getResearch
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValueOnce(detail({ metrics_pending: false }));
+    await renderDoneRun();
+
+    await advancePoll();
+    expect(container.textContent).toContain("Quality scores unavailable");
+
+    await advancePoll();
+    expect(api.getResearch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not poll when scores are already present", async () => {
+    api.getResearch.mockResolvedValueOnce(detail({ ...SCORED, metrics_pending: false }));
+    await renderDoneRun();
+    expect(container.textContent).toContain("90.0%");
+
+    await advancePoll();
+    expect(api.getResearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops on a failed poll instead of retrying forever", async () => {
+    api.getResearch
+      .mockResolvedValueOnce(detail())
+      .mockRejectedValueOnce(new Error("network"));
+    await renderDoneRun();
+
+    await advancePoll();
+    expect(container.textContent).toContain("Quality scores unavailable");
+
+    await advancePoll();
+    expect(api.getResearch).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops polling when the panel unmounts", async () => {
+    api.getResearch.mockResolvedValue(detail());
+    await renderDoneRun();
+
+    act(() => root.unmount());
+    root = createRoot(container); // keep afterEach's unmount valid
+    await advancePoll();
+    expect(api.getResearch).toHaveBeenCalledTimes(1);
+  });
+});

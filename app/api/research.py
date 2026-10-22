@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -131,7 +131,30 @@ class ResearchStatusOut(BaseModel):
     faithfulness: float | None = None
     answer_relevancy: float | None = None
     hallucination_rate: float | None = None
+    # True while background Ragas scoring may still land on this report (see
+    # _metrics_pending). The UI polls only while this is True, so polling is capped by the
+    # server's clock rather than the browser's.
+    metrics_pending: bool = False
     error: str | None = None
+
+
+# How long after completion the UI keeps waiting for per-run Ragas scores. Scoring
+# usually lands within ~5-15 s (faithfulness makes several judge calls); the cap covers
+# long reports. Past it — or if scoring failed, ragas isn't installed, or the server
+# restarted mid-score — the scores are treated as unavailable.
+_SCORING_WINDOW = timedelta(seconds=90)
+
+
+def _metrics_pending(
+    session: ResearchSession, report: Report | None, now: datetime
+) -> bool:
+    return (
+        report is not None
+        and report.faithfulness is None
+        and report.answer_relevancy is None
+        and session.completed_at is not None
+        and now - session.completed_at < _SCORING_WINDOW
+    )
 
 
 @router.get("/research/{session_id}", response_model=ResearchStatusOut)
@@ -162,6 +185,7 @@ def get_research(
         faithfulness=report.faithfulness if report else None,
         answer_relevancy=report.answer_relevancy if report else None,
         hallucination_rate=report.hallucination_rate if report else None,
+        metrics_pending=_metrics_pending(session, report, datetime.now(timezone.utc)),
         error=session.error,
     )
 
