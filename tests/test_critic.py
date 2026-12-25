@@ -83,6 +83,47 @@ def test_tolerates_json_fence():
     assert result.groundedness == 0.5
 
 
+GOOD_REPLY = (
+    '{"groundedness": 0.5, "needs_more_research": false, "gaps": [], '
+    '"contradictions": []}'
+)
+BAD_REPLIES = [
+    "",
+    "not json",
+    "{}",
+    "[]",
+    GOOD_REPLY.replace("0.5", "null"),
+    GOOD_REPLY.replace("0.5", '"high"'),
+]
+
+
+class _SequenceProvider:
+    """Returns each raw reply in turn; counts the calls."""
+
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.calls = 0
+
+    def complete(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        return SimpleNamespace(output_text=self._replies.pop(0))
+
+
+@pytest.mark.parametrize("bad", BAD_REPLIES)
+def test_unusable_reply_is_retried(bad):
+    provider = _SequenceProvider(bad, GOOD_REPLY)
+    result = critic.critique_findings("Q", [], "d", _evidence(), provider)
+    assert result is not None and result.groundedness == 0.5
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("bad", BAD_REPLIES)
+def test_failed_critique_is_unknown_not_perfect(bad):
+    provider = _SequenceProvider(bad, bad)
+    assert critic.critique_findings("Q", [], "d", _evidence(), provider) is None
+    assert provider.calls == 2
+
+
 @pytest.mark.skipif(
     os.environ.get("RUN_LLM_TESTS") != "1",
     reason="set RUN_LLM_TESTS=1 with a real OPENAI_API_KEY (live LLM call)",

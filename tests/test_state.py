@@ -67,7 +67,7 @@ def test_evidence_reducer_dedups_by_source_within_and_across_nodes():
         content="x2-diff-snippet", retriever="web", source_url="https://x.example"
     )
     y = Evidence(content="y", retriever="rag", source_chunk_id=5)
-    y_dup = Evidence(content="y-again", retriever="rag", source_chunk_id=5)
+    y_dup = Evidence(content="y", retriever="rag", source_chunk_id=5)
     z = Evidence(content="z", retriever="web", source_url="https://z.example")
 
     def node_a(state: ResearchState) -> dict:
@@ -86,5 +86,7 @@ def test_evidence_reducer_dedups_by_source_within_and_across_nodes():
 
     out = app.invoke({"evidence": []})
 
-    # one entry per distinct source, first occurrence kept, order preserved
-    assert [e.content for e in out["evidence"]] == ["x1", "y", "z"]
+    # one entry per distinct source in first-seen order; a new snippet from a known source is
+    # appended to its entry, an identical one is not
+    assert [e.content for e in out["evidence"]] == ["x1\n\nx2-diff-snippet", "y", "z"]
+    assert x.content == "x1"  # inputs are not mutated

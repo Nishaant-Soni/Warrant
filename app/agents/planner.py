@@ -12,9 +12,12 @@ bearing, so dropping it from persisted state is a deliberate v1 simplification.
 """
 
 import json
+import logging
 
 from app.graph.state import ResearchState
 from app.llm.provider import LLMProvider, get_default_provider
+
+logger = logging.getLogger(__name__)
 
 _MIN_SUBQUESTIONS = 3
 _MAX_SUBQUESTIONS = 6
@@ -30,9 +33,24 @@ _SYSTEM_PROMPT = (
     '{"sub_questions": ["...", "..."]} and nothing else.'
 )
 
+_ATTEMPTS = 2  # one retry when the reply is empty or unusable
+
+_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "name": "research_plan",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {"sub_questions": {"type": "array", "items": {"type": "string"}}},
+        "required": ["sub_questions"],
+        "additionalProperties": False,
+    },
+}
+
 
 def _parse_sub_questions(text: str) -> list[str]:
-    """Parse the model's JSON reply into a clamped list of sub-question strings."""
+    """Parse the model's JSON reply into a clamped list of sub-question strings. Raises
+    (ValueError / KeyError / TypeError) if there is no usable sub-question in it."""
     cleaned = text.strip()
     if cleaned.startswith("```"):  # tolerate a ```json fence if the model adds one
         cleaned = cleaned.strip("`")
@@ -41,24 +59,37 @@ def _parse_sub_questions(text: str) -> list[str]:
     subs = [
         s.strip() for s in data["sub_questions"] if isinstance(s, str) and s.strip()
     ]
+    if not subs:
+        raise ValueError("planner returned no sub-questions")
     return subs[
         :_MAX_SUBQUESTIONS
     ]  # enforce the PRD upper bound; prompt handles the lower
 
 
 def plan_research(question: str, provider: LLMProvider | None = None) -> list[str]:
-    """Return 3–6 sub-questions for `question`. `provider` is injectable for tests."""
+    """Return 3–6 sub-questions for `question`. `provider` is injectable for tests.
+    An unusable reply is retried once, then raised (the run fails cleanly)."""
     provider = provider or get_default_provider()
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
-    response = provider.complete(
-        messages,
-        text={"format": {"type": "json_object"}},
-        max_output_tokens=_MAX_OUTPUT_TOKENS,
-    )
-    return _parse_sub_questions(response.output_text)
+    error: Exception | None = None
+    for _ in range(_ATTEMPTS):
+        response = provider.complete(
+            messages,
+            text={"format": _RESPONSE_FORMAT},
+            max_output_tokens=_MAX_OUTPUT_TOKENS,
+        )
+        try:
+            return _parse_sub_questions(response.output_text)
+        except (ValueError, KeyError, TypeError) as exc:
+            logger.warning(
+                "planner returned an unusable reply. text=%r",
+                response.output_text[:200],
+            )
+            error = exc
+    raise RuntimeError("planner returned no usable plan") from error
 
 
 def planner_node(state: ResearchState) -> dict:

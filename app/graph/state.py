@@ -24,20 +24,29 @@ def _source_key(ev: Evidence) -> tuple[str, object]:
 
 
 def _merge_evidence(existing: list[Evidence], new: list[Evidence]) -> list[Evidence]:
-    """Reducer for the `evidence` channel: append only sources not already present.
+    """Reducer for the `evidence` channel: one entry per source, keeping every snippet.
 
     Replaces a plain `operator.add` so the same source can't accumulate twice — whether the
     Researcher repeats a query within one pass or re-fetches a source on a critic loop-back.
-    Keeps the first occurrence and preserves order; a duplicate source would otherwise show up
-    as two identical lines in the final `## Sources` list (PRD §6/§8).
+    A duplicate source would otherwise show up as two identical lines in the final
+    `## Sources` list (PRD §6/§8). Web snippets depend on the query, so a repeat URL can carry
+    a different passage: that text is appended to the existing entry, not dropped. First-seen
+    order is preserved, which keeps `[ev:i]` indices stable.
     """
     merged = list(existing)
-    seen = {_source_key(e) for e in merged}
+    index = {_source_key(e): i for i, e in enumerate(merged)}
     for ev in new:
         key = _source_key(ev)
-        if key not in seen:
-            seen.add(key)
+        if key not in index:
+            index[key] = len(merged)
             merged.append(ev)
+            continue
+        current = merged[index[key]]
+        if ev.content not in current.content:
+            # Copy: reducers must not mutate the previous state's objects.
+            merged[index[key]] = current.model_copy(
+                update={"content": f"{current.content}\n\n{ev.content}"}
+            )
     return merged
 
 
@@ -63,7 +72,7 @@ class ResearchState(TypedDict):
     `evidence` accumulates across the critic loop, so it carries a custom reducer
     (`_merge_evidence`): LangGraph channels are last-value-wins by default, which would drop
     earlier evidence when the Researcher returns again on a loop-back. The reducer appends each
-    node's returned items, skipping any whose *source* is already present (dedup). The other
+    node's returned items, folding a repeated *source* into its existing entry (dedup). The other
     fields are last-value-wins, which is what we want (e.g. the latest `critique`, `iteration`).
 
     `low_confidence` / `stripped_fraction` extend §5.3: the citation validator (2.6) sets

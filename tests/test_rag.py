@@ -19,6 +19,48 @@ def test_rag_retrieve_is_fail_closed_without_a_user():
         rag_retrieve("anything")
 
 
+@pytest.mark.skipif(
+    os.environ.get("RUN_DB_TESTS") != "1",
+    reason="set RUN_DB_TESTS=1 with a running Postgres",
+)
+def test_small_corpus_is_not_crowded_out_by_another_users_chunks(monkeypatch):
+    # Regression: a shared HNSW index was searched before the per-user filter, so a user whose
+    # chunks were all further away than another user's got nothing back.
+    from sqlalchemy import text
+
+    from app.db.models import Document, User
+    from app.db.session import SessionLocal, engine
+    from app.retrieval import rag
+
+    with SessionLocal() as db:
+        docs = []
+        for name in ("big", "small"):
+            user = User(email=f"{name}@example.com", hashed_pw="x")
+            db.add(user)
+            db.flush()
+            docs.append(Document(raw_text=name, user_id=user.id))
+        db.add_all(docs)
+        db.flush()
+        # Vectors [1, y, 0, ...]: a larger y is further from the query [1, 0, 0, ...].
+        insert = text(
+            "INSERT INTO chunks (document_id, chunk_index, content, embedding) "
+            "SELECT :doc, i, 'chunk ' || i, "
+            "('[1,' || (:base + i * 0.00001) || repeat(',0', 382) || ']')::vector "
+            "FROM generate_series(1, :n) i"
+        )
+        db.execute(insert, {"doc": docs[0].id, "base": 0.0, "n": 5000})
+        db.execute(insert, {"doc": docs[1].id, "base": 1.0, "n": 10})
+        db.commit()
+        small_user_id = docs[1].user_id
+    with engine.begin() as conn:
+        conn.execute(text("ANALYZE"))  # realistic planner statistics
+
+    monkeypatch.setattr(rag, "embed_query", lambda _query: [1.0] + [0.0] * 383)
+    results = rag.rag_retrieve("q", k=5, user_id=small_user_id)
+
+    assert [e.content for e in results] == [f"chunk {i}" for i in range(1, 6)]
+
+
 @requires_db_and_model
 def test_rag_retrieve_ranks_relevant_chunk_first(override_auth):
     from fastapi.testclient import TestClient

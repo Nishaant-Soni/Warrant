@@ -1,5 +1,5 @@
 """Shared runner tests (plan 3.1/3.2): status lifecycle, final persist, clean failure,
-and progress-queue events. DB-gated (real checkpointer + Postgres); the graph nodes are
+and per-stage status updates. DB-gated (real checkpointer + Postgres); the graph nodes are
 stubbed so no LLM is needed."""
 
 import asyncio
@@ -51,11 +51,18 @@ def _new_session(question="Q"):
         return session.id
 
 
-def _drain(queue):
-    items = []
-    while not queue.empty():
-        items.append(queue.get_nowait())
-    return items
+def _record_statuses(monkeypatch) -> list:
+    """Record each status the runner saves mid-run (what the SSE stream reads)."""
+    from app.graph import runner
+
+    real, statuses = runner._update_session, []
+
+    def _spy(session_id, **fields):
+        statuses.append(fields["status"])
+        real(session_id, **fields)
+
+    monkeypatch.setattr(runner, "_update_session", _spy)
+    return statuses
 
 
 def _record_scoring(monkeypatch) -> list:
@@ -72,19 +79,19 @@ def _record_scoring(monkeypatch) -> list:
 def test_run_research_drives_status_persists_and_emits(monkeypatch):
     _stub_nodes(monkeypatch)
     scoring_calls = _record_scoring(monkeypatch)
+    statuses = _record_statuses(monkeypatch)
     from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import Report, ResearchSession
     from app.db.session import SessionLocal
     from app.graph.runner import run_research
 
     session_id = _new_session()
-    queue: asyncio.Queue = asyncio.Queue()
     finals: list = []
 
     async def _body():
         async with checkpointer_cm() as checkpointer:
             await init_db(checkpointer)
-            final = await run_research(session_id, "Q", checkpointer, queue=queue)
+            final = await run_research(session_id, "Q", checkpointer)
             assert final is not None
             assert final["citations_valid"] is True
             finals.append(final)
@@ -106,12 +113,13 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
     # Per-run Ragas scoring is scheduled once, after a successful persist.
     assert scoring_calls == [(session_id, "Q", finals[0]["evidence"], "report")]
 
-    # Progress queue: per-node events, a terminal done, then the None sentinel last.
-    items = _drain(queue)
-    assert {"node": "planner", "status": "planning"} in items
-    assert {"node": "validator", "status": "validating"} in items
-    assert {"status": "done"} in items
-    assert items[-1] is None
+    assert statuses == [
+        "planning",
+        "researching",
+        "critiquing",
+        "writing",
+        "validating",
+    ]
 
 
 @requires_db
@@ -220,6 +228,7 @@ def test_run_research_records_failure(monkeypatch):
 
     monkeypatch.setattr(build, "critic_node", _boom)
     scoring_calls = _record_scoring(monkeypatch)
+    statuses = _record_statuses(monkeypatch)
 
     from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import ResearchSession
@@ -227,12 +236,11 @@ def test_run_research_records_failure(monkeypatch):
     from app.graph.runner import run_research
 
     session_id = _new_session()
-    queue: asyncio.Queue = asyncio.Queue()
 
     async def _body():
         async with checkpointer_cm() as checkpointer:
             await init_db(checkpointer)
-            result = await run_research(session_id, "Q", checkpointer, queue=queue)
+            result = await run_research(session_id, "Q", checkpointer)
             assert result is None  # failure is recorded, not raised
 
     asyncio.run(_body())
@@ -246,8 +254,5 @@ def test_run_research_records_failure(monkeypatch):
         assert session.error == _GENERIC_RUN_ERROR
         assert "boom" not in (session.error or "")
 
-    items = _drain(queue)
-    failed = [it for it in items if it and it.get("status") == "failed"]
-    assert failed and failed[0]["error"] == _GENERIC_RUN_ERROR
-    assert items[-1] is None
+    assert statuses[-1] == "failed"
     assert scoring_calls == []  # a failed run is never scored

@@ -130,11 +130,84 @@ def test_get_research_reports_metrics_pending_then_scores(override_auth):
     assert body["hallucination_rate"] == 0.05
 
 
+class _FakeRequest:
+    """Stands in for the Request the stream checks; `connected_polls` = polls before leaving."""
+
+    def __init__(self, connected_polls=1000):
+        self._left = connected_polls
+
+    async def is_disconnected(self):
+        self._left -= 1
+        return self._left < 0
+
+
+def _collect_streams(monkeypatch, read_progress, *requests):
+    """Run one progress stream per request concurrently; return each one's events."""
+    import asyncio
+    import json
+
+    import app.api.research as research
+
+    monkeypatch.setattr(research, "_read_progress", read_progress)
+    monkeypatch.setattr(research, "_STREAM_POLL_SECONDS", 0.01)
+
+    async def _one(request):
+        return [
+            json.loads(event.removeprefix("data: "))
+            async for event in research._progress_events(request, 1)
+        ]
+
+    async def _all():
+        return await asyncio.wait_for(
+            asyncio.gather(*(_one(r) for r in requests)), timeout=5
+        )
+
+    return asyncio.run(_all())
+
+
+def test_stream_emits_each_status_change_once(monkeypatch):
+    statuses = iter(["planning", "planning", "researching", "researching", "done"])
+    [events] = _collect_streams(
+        monkeypatch, lambda _id: {"status": next(statuses)}, _FakeRequest()
+    )
+    assert [e["status"] for e in events] == ["planning", "researching", "done"]
+
+
+def test_two_streams_of_one_run_both_see_every_stage(monkeypatch):
+    # Regression: a shared queue split the events between tabs and left one hanging.
+    import time
+
+    start = time.monotonic()
+
+    def _read(_id):
+        stage = int((time.monotonic() - start) / 0.2)
+        return {"status": ["planning", "writing", "done"][min(stage, 2)]}
+
+    streams = _collect_streams(monkeypatch, _read, _FakeRequest(), _FakeRequest())
+    for events in streams:
+        assert [e["status"] for e in events] == ["planning", "writing", "done"]
+
+
+def test_stream_carries_the_error_of_a_failed_run(monkeypatch):
+    failed = {"status": "failed", "error": "The research run failed."}
+    [events] = _collect_streams(monkeypatch, lambda _id: failed, _FakeRequest())
+    assert events == [failed]
+
+
+def test_stream_stops_when_the_client_disconnects(monkeypatch):
+    [events] = _collect_streams(
+        monkeypatch, lambda _id: {"status": "planning"}, _FakeRequest(connected_polls=2)
+    )
+    assert events == [{"status": "planning"}]
+
+
 @requires_db
-def test_stream_drains_queue_events(override_auth):
-    from app.api.progress import create_queue, remove_queue
+def test_open_stream_follows_the_run_without_holding_a_connection(
+    monkeypatch, override_auth
+):
+    import app.api.research as research
     from app.db.models import ResearchSession
-    from app.db.session import SessionLocal
+    from app.db.session import SessionLocal, engine
     from tests.conftest import FAKE_USER_ID
 
     with SessionLocal() as db:
@@ -143,18 +216,25 @@ def test_stream_drains_queue_events(override_auth):
         db.commit()
         session_id = session.id
 
-    queue = create_queue(session_id)
-    queue.put_nowait({"node": "planner", "status": "planning"})
-    queue.put_nowait({"status": "done"})
-    queue.put_nowait(None)  # sentinel
+    real_read = research._read_progress
+    held = []
 
-    client = TestClient(app)
-    resp = client.get(f"/research/{session_id}/stream")
-    remove_queue(session_id)
+    def _read_then_advance(sid):
+        held.append(engine.pool.checkedout())  # before this poll opens its own session
+        progress = real_read(sid)
+        with SessionLocal() as db:
+            db.get(ResearchSession, sid).status = "done"
+            db.commit()
+        return progress
+
+    monkeypatch.setattr(research, "_read_progress", _read_then_advance)
+    monkeypatch.setattr(research, "_STREAM_POLL_SECONDS", 0.01)
+
+    resp = TestClient(app).get(f"/research/{session_id}/stream")
 
     assert resp.status_code == 200
-    assert '"node": "planner"' in resp.text
-    assert '"status": "done"' in resp.text
+    assert resp.text.index('"status": "planning"') < resp.text.index('"status": "done"')
+    assert held == [0, 0]
 
 
 @requires_db
@@ -346,7 +426,7 @@ def test_list_research_empty_set_returns_empty_list(override_auth):
 
 
 @requires_db
-def test_stream_falls_back_to_status_when_no_queue(override_auth):
+def test_stream_of_finished_run_sends_status_and_ends(override_auth):
     from app.db.models import ResearchSession
     from app.db.session import SessionLocal
     from tests.conftest import FAKE_USER_ID

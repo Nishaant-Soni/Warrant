@@ -23,6 +23,25 @@ _MAX_OUTPUT_TOKENS = (
     4000  # per-agent token budget (PRD §12); JSON critique + medium reasoning
 )
 
+_ATTEMPTS = 2  # one retry when the reply is empty or unusable
+
+_RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "name": "critique",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "groundedness": {"type": "number"},
+            "needs_more_research": {"type": "boolean"},
+            "gaps": {"type": "array", "items": {"type": "string"}},
+            "contradictions": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["groundedness", "needs_more_research", "gaps", "contradictions"],
+        "additionalProperties": False,
+    },
+}
+
 _SYSTEM_PROMPT = (
     "You are the critic / fact-checker of an autonomous research system. You receive a "
     "research question, its planned sub-questions, the evidence gathered, and a draft of "
@@ -59,35 +78,19 @@ def _build_user(
     )
 
 
-_FALLBACK_CRITIQUE = Critique(
-    groundedness=1.0, needs_more_research=False, gaps=[], contradictions=[]
-)
-
-
 def _parse_critique(text: str) -> Critique:
+    """Parse the model's JSON reply. Raises (ValueError / KeyError / TypeError) if unusable."""
     cleaned = text.strip()
     if cleaned.startswith("```"):  # tolerate a ```json fence if the model adds one
         cleaned = cleaned.strip("`")
         cleaned = cleaned[4:] if cleaned.lower().startswith("json") else cleaned
 
-    if not cleaned:
-        logger.warning("critic returned empty response; using safe fallback critique")
-        return _FALLBACK_CRITIQUE
-
-    try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        logger.warning(
-            "critic returned non-JSON; using safe fallback. text=%r", text[:200]
-        )
-        return _FALLBACK_CRITIQUE
-
-    groundedness = max(0.0, min(1.0, float(data.get("groundedness", 0.0))))
+    data = json.loads(cleaned)
     return Critique(
-        groundedness=groundedness,
-        needs_more_research=bool(data.get("needs_more_research", False)),
-        gaps=[str(g) for g in data.get("gaps", [])],
-        contradictions=[str(c) for c in data.get("contradictions", [])],
+        groundedness=max(0.0, min(1.0, float(data["groundedness"]))),
+        needs_more_research=bool(data["needs_more_research"]),
+        gaps=[str(g) for g in data["gaps"]],
+        contradictions=[str(c) for c in data["contradictions"]],
     )
 
 
@@ -97,8 +100,11 @@ def critique_findings(
     draft_findings: str,
     evidence: list[Evidence],
     provider: LLMProvider | None = None,
-) -> Critique:
-    """Judge the draft against the evidence/plan. `provider` is injectable for tests."""
+) -> Critique | None:
+    """Judge the draft against the evidence/plan. `provider` is injectable for tests.
+
+    An unusable reply is retried once, then returned as `None` — "not judged", never a made-up
+    score. Routing sends `None` to the Writer, so a flaky critic can't fail or loop the run."""
     provider = provider or get_default_provider()
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
@@ -107,16 +113,24 @@ def critique_findings(
             "content": _build_user(question, plan, draft_findings, evidence),
         },
     ]
-    response = provider.complete(
-        messages,
-        text={"format": {"type": "json_object"}},
-        max_output_tokens=_MAX_OUTPUT_TOKENS,
-    )
-    return _parse_critique(response.output_text)
+    for _ in range(_ATTEMPTS):
+        response = provider.complete(
+            messages,
+            text={"format": _RESPONSE_FORMAT},
+            max_output_tokens=_MAX_OUTPUT_TOKENS,
+        )
+        try:
+            return _parse_critique(response.output_text)
+        except (ValueError, KeyError, TypeError):
+            logger.warning(
+                "critic returned an unusable reply. text=%r", response.output_text[:200]
+            )
+    return None
 
 
 def critic_node(state: ResearchState) -> dict:
-    """Graph node: produce a `Critique` for the current draft + evidence."""
+    """Graph node: produce a `Critique` (or `None` if the critic failed) for the
+    current draft + evidence."""
     critique = critique_findings(
         state["question"], state["plan"], state["draft_findings"], state["evidence"]
     )

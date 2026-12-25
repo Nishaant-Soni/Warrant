@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -10,9 +11,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.progress import create_queue, get_queue, remove_queue
 from app.api.ratelimit import RESEARCH_LIMIT, limiter
 from app.auth.dependencies import get_current_user
+from app.db.init_db import TERMINAL_STATUSES
 from app.db.models import Evidence as EvidenceRow
 from app.db.models import Report, ResearchSession, User
 from app.db.session import SessionLocal, get_db
@@ -38,13 +39,6 @@ class ResearchOut(BaseModel):
     session_id: int
 
 
-async def _run_and_cleanup(session_id, question, checkpointer, queue, user_id) -> None:
-    try:
-        await run_research(session_id, question, checkpointer, queue, user_id=user_id)
-    finally:
-        remove_queue(session_id)
-
-
 @router.post("/research", response_model=ResearchOut, status_code=202)
 @limiter.limit(RESEARCH_LIMIT)
 async def start_research(
@@ -60,13 +54,11 @@ async def start_research(
         db.commit()
         session_id = session.id
 
-    queue = create_queue(session_id)
     task = asyncio.create_task(
-        _run_and_cleanup(
+        run_research(
             session_id,
             body.question,
             request.app.state.checkpointer,
-            queue,
             user_id=current_user.id,
         )
     )
@@ -232,36 +224,55 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
+# How often the SSE stream re-reads the session status. A stage shorter than this may be
+# skipped, which is fine: the UI marks every earlier stage as complete.
+_STREAM_POLL_SECONDS = 1.0
+
+
+def _read_progress(session_id: int) -> dict | None:
+    """The run's current status (plus its error, if failed), using a short-lived DB session."""
+    with SessionLocal() as db:
+        session = db.get(ResearchSession, session_id)
+        if session is None:
+            return None
+        progress = {"status": session.status}
+        if session.error:
+            progress["error"] = session.error
+        return progress
+
+
+async def _progress_events(request: Request, session_id: int) -> AsyncIterator[str]:
+    """Yield the current status, then each change, until the run ends or the client leaves."""
+    last = None
+    while not await request.is_disconnected():
+        progress = await asyncio.to_thread(_read_progress, session_id)
+        if progress is None:
+            return
+        if progress != last:
+            yield _sse(progress)
+            last = progress
+        if progress["status"] in TERMINAL_STATUSES:
+            return
+        await asyncio.sleep(_STREAM_POLL_SECONDS)
+
+
 @router.get("/research/{session_id}/stream")
-async def stream_research(
+def stream_research(
     session_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
-    """SSE per-agent progress (3.5). Ownership check runs first; then drains the live queue
-    or returns the terminal status from DB."""
+    """SSE per-agent progress (3.5), read from the status the runner saves at every stage.
+    Any number of clients can watch a run, and a late or reconnecting one starts from the
+    current stage."""
     session = db.get(ResearchSession, session_id)
     if session is None or session.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="session not found")
 
-    queue = get_queue(session_id)
-    if queue is not None:
-
-        async def _drain():
-            while True:
-                item = await queue.get()
-                if item is None:  # sentinel: run finished, stream closed
-                    break
-                yield _sse(item)
-
-        return StreamingResponse(_drain(), media_type="text/event-stream")
-
-    # No live queue: run already finished (queue removed) or never existed.
-    # Read status eagerly — the DB session closes when this endpoint returns,
-    # before the StreamingResponse generator executes.
-    terminal_status = session.status
-
-    async def _terminal():
-        yield _sse({"status": terminal_status})
-
-    return StreamingResponse(_terminal(), media_type="text/event-stream")
+    # FastAPI only closes `db` after the response is fully sent, i.e. when the run ends.
+    # Close it now so an open stream doesn't hold a pooled connection.
+    db.close()
+    return StreamingResponse(
+        _progress_events(request, session_id), media_type="text/event-stream"
+    )
