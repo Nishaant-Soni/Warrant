@@ -9,8 +9,6 @@ see `_route_after_critic` below. The hard `max_iterations` cap guarantees termin
 (PRD §5.2).
 """
 
-from typing import Any
-
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.citation_validator import citation_validator_node
@@ -56,8 +54,8 @@ def _route_after_critic(state: ResearchState) -> str:
     return "writer"
 
 
-def build_graph(checkpointer: Any = None):
-    """Compile the research graph. Pass a checkpointer (2.8) to persist/resume runs."""
+def build_graph():
+    """Compile the research graph."""
     builder = StateGraph(ResearchState)
     builder.add_node("planner", planner_node)
     builder.add_node("researcher", _researcher_with_iteration)
@@ -74,4 +72,4 @@ def build_graph(checkpointer: Any = None):
     builder.add_edge("writer", "validator")
     builder.add_edge("validator", END)
 
-    return builder.compile(checkpointer=checkpointer)
+    return builder.compile()

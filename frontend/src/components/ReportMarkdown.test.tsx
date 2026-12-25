@@ -47,3 +47,14 @@ describe("ReportMarkdown safe rendering", () => {
     expect(a!.getAttribute("target")).toBe("_blank");
   });
 });
+
+describe("ReportMarkdown uncited marks", () => {
+  it("shows [uncited] as a tag and keeps citations clickable", () => {
+    render("Cited claim [1]. A claim with no source. [uncited] Another [2].");
+    const tag = container.querySelector("span[title]");
+    expect(tag?.textContent).toBe("uncited");
+    expect(container.textContent).not.toContain("[uncited]");
+    const buttons = Array.from(container.querySelectorAll("button"));
+    expect(buttons.map((b) => b.textContent)).toEqual(["[1]", "[2]"]);
+  });
+});

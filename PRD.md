@@ -102,7 +102,7 @@ It demonstrates, in one project, the exact bundle of skills entry-level AI/ML en
 ### 5.2 Orchestration: LangGraph supervisor pattern
 The graph is a `StateGraph` with the agents above as nodes. A shared typed state object flows through every node. The Critic node has a conditional edge: the loop-back fires only when **both** `groundedness < 0.70` **and** `len(gaps) ≥ 2` and the iteration cap has not been reached; otherwise control proceeds to the Writer. This two-signal AND gate was tuned in a 3-arm A/B experiment (see §10) — requiring two independent signals prevents the over-eager loop-back behaviour of a single `needs_more_research` boolean. A hard `max_iterations` cap guarantees termination regardless.
 
-LangGraph checkpoints to Postgres, so a run is resumable and inspectable, and human-in-the-loop pause points can be added later without re-architecting.
+Runs are not resumable: if the server stops mid-run, the session is marked `failed` at the next startup. The LangGraph Postgres checkpointer was removed because nothing read what it saved; it can come back if human-in-the-loop pauses are added.
 
 ### 5.3 Shared state (the contract between agents)
 ```python
@@ -135,9 +135,9 @@ Each agent is a single LLM call (or tool-using loop) with a tightly scoped syste
 
 **Critic / fact-checker.** Input: draft findings + the evidence list. It checks that each claim is actually supported by the cited evidence, flags unsupported claims, contradictions, and missing angles, and emits a JSON object with a groundedness score (0–1), a `needs_more_research` boolean, a `gaps` list, and a `contradictions` list. This is LLM-as-judge used internally, not just for offline eval. The routing gate uses `groundedness` and `len(gaps)` — not the `needs_more_research` boolean — because the two-signal AND was found more selective in the A/B (§10). The boolean is preserved on state for observability.
 
-**Writer.** Input: validated findings + evidence. Output: a structured Markdown report (executive summary, findings by theme, conclusion) with inline numeric citation markers `[1]`, `[2]` and a sources list. It is instructed to cite only from supplied evidence and never introduce new facts.
+**Writer.** Input: draft findings, evidence, and the Critic's gaps and contradictions. Output: a structured Markdown report (executive summary, findings by theme, conclusion) with inline numeric citation markers `[1]`, `[2]` and a sources list. It is instructed to cite only from supplied evidence and never introduce new facts.
 
-**Citation validator.** Pure code, no LLM. Parses every `[n]` marker, confirms it resolves to a real entry in the evidence/sources table, and flags orphan citations or sources never cited. Deterministic, fast, and the cheapest possible guard against the most embarrassing failure mode.
+**Citation validator.** Pure code, no LLM. Parses every `[n]` marker, confirms it resolves to a real entry in the evidence/sources table, drops sentences with orphan citations, and marks sentences that have no citation as `[uncited]`. Deterministic, fast, and the cheapest possible guard against the most embarrassing failure mode.
 
 ---
 
@@ -147,13 +147,13 @@ The guiding principle is *one well-chosen tool per job*. The original brief list
 
 | Layer | Choice | Why this and not the alternatives |
 |-------|--------|-----------------------------------|
-| Orchestration | **LangGraph** | Already familiar; graph + checkpointing + conditional loops map exactly to this design. Picking one of LangGraph/CrewAI/AutoGen shows decisiveness, not indecision. |
+| Orchestration | **LangGraph** | Already familiar; graph + shared state + conditional loops map exactly to this design. Picking one of LangGraph/CrewAI/AutoGen shows decisiveness, not indecision. |
 | LLM | **OpenAI (default), via a thin provider interface** | Mature SDK and first-class tool-calling, which the Researcher leans on. The interface keeps Claude/Gemini swappable without committing ops to all three. |
 | Web search | **Tavily** | Built for agents: returns clean, extractable content and search in one API. SerpAPI returns raw SERPs you then have to scrape. |
-| Vector store | **pgvector (inside Postgres)** | The single biggest simplification: app data, agent checkpoints, *and* embeddings all live in one Postgres instance. No extra managed service, no extra cost, fewer moving parts. Pinecone/Weaviate documented as the scale-up path if corpus exceeds ~1M chunks. |
+| Vector store | **pgvector (inside Postgres)** | The single biggest simplification: app data *and* embeddings live in one Postgres instance. No extra managed service, no extra cost, fewer moving parts. Pinecone/Weaviate documented as the scale-up path if corpus exceeds ~1M chunks. |
 | Embeddings | **Local HuggingFace `sentence-transformers`** (default `BAAI/bge-small-en-v1.5`, 384-dim) | Runs in-process on CPU — zero API cost, zero per-call latency, no key to manage. Demonstrates local model-serving. Weights cached into the Docker image at build so the container doesn't download on first run. |
 | API | **FastAPI** | Async-native (fits long-running agent jobs), auto OpenAPI docs. |
-| Datastore | **Postgres** | One store for relational data + pgvector + LangGraph checkpoints. |
+| Datastore | **Postgres** | One store for relational data + pgvector. |
 | UI | **React + Vite + TypeScript + Tailwind** | A real frontend that consumes the SSE progress stream via `EventSource` and shows full-stack range. Vite keeps the toolchain light; Tailwind avoids CSS sprawl. shadcn/ui optional for ready-made components. |
 | Observability | **LangSmith** | Native LangGraph tracing — per-agent inputs/outputs/latency/cost out of the box. Huge for the demo. |
 | Evaluation | **Ragas + custom checks** | Purpose-built RAG/agent metrics (faithfulness, answer relevance, context recall) so you don't reinvent LLM-as-judge plumbing. |

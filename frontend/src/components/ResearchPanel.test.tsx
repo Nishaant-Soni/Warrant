@@ -141,3 +141,22 @@ describe("ResearchPanel live metrics", () => {
     expect(api.getResearch).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ResearchPanel uncited count", () => {
+  const pills = () =>
+    Array.from(container.querySelectorAll(".status-pill")).map((p) => p.textContent);
+
+  it("counts uncited sentences in a pill", async () => {
+    api.getResearch.mockResolvedValue(
+      detail({ ...SCORED, metrics_pending: false, report_md: "One. [uncited] Two. [uncited]" }),
+    );
+    await renderDoneRun();
+    expect(pills()).toContain("2 uncited");
+  });
+
+  it("shows no pill when every sentence is cited", async () => {
+    api.getResearch.mockResolvedValue(detail({ ...SCORED, metrics_pending: false }));
+    await renderDoneRun();
+    expect(pills().some((p) => p?.includes("uncited"))).toBe(false);
+  });
+});

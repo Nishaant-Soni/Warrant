@@ -16,7 +16,7 @@ requires_db = pytest.mark.skipif(
 
 
 def test_empty_question_is_rejected(override_auth):
-    # Validation fires before the handler body, so no DB/checkpointer is touched.
+    # Validation fires before the handler body, so no DB is touched.
     client = TestClient(app)
     resp = client.post("/research", json={"question": ""})
     assert resp.status_code == 422
@@ -250,12 +250,12 @@ def test_start_research_returns_id_and_creates_session(monkeypatch, override_aut
     from app.db.models import ResearchSession
     from app.db.session import SessionLocal
 
-    # Satisfy startup guards — lifespan checks these before opening the checkpointer.
+    # Satisfy startup guards — lifespan checks these before touching the DB.
     monkeypatch.setattr(settings, "jwt_secret", "test-secret-for-lifespan-check")
     monkeypatch.setattr(settings, "openai_api_key", "sk-test")
     monkeypatch.setattr(settings, "tavily_api_key", "tvly-test")
 
-    # Context-manager use triggers the lifespan -> opens the checkpointer on app.state.
+    # Context-manager use triggers the lifespan -> applies the schema.
     with TestClient(app) as client:
         resp = client.post("/research", json={"question": "What is RAG?"})
 

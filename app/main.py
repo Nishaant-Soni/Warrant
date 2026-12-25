@@ -11,8 +11,7 @@ from app.api.ratelimit import limiter
 from app.api.research import router as research_router
 from app.config import settings
 from app.db.init_db import (
-    checkpointer_cm,
-    init_db,
+    apply_schema,
     mark_abandoned_sessions,
     purge_expired_refresh_tokens,
 )
@@ -23,9 +22,7 @@ _CORS_ALLOW_ORIGIN_REGEX = r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Single DB-init path (plan 2.8): apply the schema + set up the checkpoint tables, then
-    keep the live checkpointer on `app.state` for the graph to use on every run. The
-    `async with` stays open for the app's lifetime so the connection isn't closed at run time.
+    """Check required settings, then apply the schema and tidy up after the last shutdown.
     (Only runs when the app is actually started — bare `TestClient(app)` does not trigger it.)
     """
     if not settings.jwt_secret:
@@ -38,12 +35,10 @@ async def lifespan(app: FastAPI):
     if not settings.tavily_api_key:
         raise RuntimeError("TAVILY_API_KEY is not set — required for web search.")
     configure_langsmith()  # enable tracing if a LANGSMITH_API_KEY is set (3.7); else a no-op
-    async with checkpointer_cm() as checkpointer:
-        await init_db(checkpointer)
-        mark_abandoned_sessions()
-        purge_expired_refresh_tokens()
-        app.state.checkpointer = checkpointer
-        yield
+    apply_schema()
+    mark_abandoned_sessions()
+    purge_expired_refresh_tokens()
+    yield
 
 
 app = FastAPI(title="Warrant", lifespan=lifespan)

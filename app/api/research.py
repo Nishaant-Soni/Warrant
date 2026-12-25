@@ -58,7 +58,6 @@ async def start_research(
         run_research(
             session_id,
             body.question,
-            request.app.state.checkpointer,
             user_id=current_user.id,
         )
     )

@@ -24,6 +24,8 @@ Measured on 2026-12-25 on a [50-question golden dataset](eval/golden.jsonl): hal
 
 Full report: [`eval/results/20261225T224704Z.md`](eval/results/20261225T224704Z.md)
 
+These scores were measured before uncited sentences were marked and the Critic's notes were passed to the Writer. A 16-question check after that change gave the same faithfulness (97.7% before and after on those questions).
+
 ### Does the critic loop help?
 
 Not measurably. The same 50 questions were run with the loop on and off:
@@ -77,7 +79,6 @@ flowchart TD
     UI <-->|"POST /research · GET /stream SSE"| API
     RS -->|"RAG (per-user scoped)"| DB
     RS -->|"live web search"| WEB
-    API -. "checkpoints" .-> DB
     CV -- "reports & evidence" --> DB
     AUTH -. "users · refresh_tokens" .-> DB
     backend -. "traces" .-> LS
@@ -89,9 +90,9 @@ flowchart TD
 |---|---|
 | **Planner** | Decomposes the question into 3–6 targeted sub-questions |
 | **Researcher** | Tool-using loop over `web_search` + `rag_retrieve`; returns structured `Evidence` |
-| **Critic** | LLM-as-judge emitting a groundedness score + coverage gaps |
-| **Writer** | Synthesizes a Markdown report citing evidence by `[ev:i]` markers |
-| **Citation Validator** | Drops unsupported claims, assigns final `[1..k]` numbering + sources list; repairs near-miss citation tokens and flags uncited reports (see below) |
+| **Critic** | LLM-as-judge emitting a groundedness score, coverage gaps and contradictions; the last two are passed to the Writer |
+| **Writer** | Synthesizes a Markdown report citing evidence by `[ev:i]` markers; reports both sides where evidence conflicts and says where it is missing |
+| **Citation Validator** | Drops claims whose citation is not real, marks uncited sentences, assigns final `[1..k]` numbering + sources list; repairs near-miss citation tokens and flags uncited reports (see below) |
 
 **How the Citation Validator handles the Writer's citations** (pure code, no LLM):
 
@@ -101,9 +102,11 @@ flowchart TD
 | Near-miss token: `[ev0]`, `[ev 0]`, `[EV:0]`, `[ev-0]` | Repaired to `[ev:i]`, then handled as above |
 | `[ev:i]` pointing past the evidence list | Whole sentence dropped |
 | Unreadable `[ev…]` token (e.g. `[ev:0, ev:3]`) or a bare `[n]` | Whole sentence dropped (display numbers are assigned only by the validator) |
+| `Claim. [ev:i]` (citation after the full stop) | Counted as part of the sentence before it |
+| Sentence with no citation at all | Kept, but marked `[uncited]`; the UI shows the mark and a count |
 | No citations survive | Report flagged `low_confidence`; no `## Sources` |
 
-`citations_valid` is `true` only if the Writer's original output used the exact `[ev:i]` format, every index resolved, and at least one citation was present. `low_confidence` is set when more than half the cited sentences were dropped, or when none remain.
+`citations_valid` is `true` only if the Writer's original output used the exact `[ev:i]` format, every index resolved, and at least one citation was present. `low_confidence` is set when more than half the cited sentences were dropped, or when none remain. Neither changes when a sentence is marked `[uncited]`: such a sentence may be covered by a citation later in its paragraph, or by nothing, and the mark tells the reader to check. The validator confirms that a cited source exists, not that it supports the sentence.
 
 ---
 
@@ -145,7 +148,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 |---|---|---|
 | **Foundation** | ✅ | FastAPI + PostgreSQL/pgvector, one-command Docker bring-up, baked embedding model |
 | **Retrieval** | ✅ | Document ingestion (chunk + embed + store), pgvector similarity search, Tavily web search |
-| **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop + Postgres checkpointing |
+| **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop |
 | **Async API** | ✅ | `POST /research` fires background run; SSE streams per-agent progress; full status lifecycle; LangSmith tracing |
 | **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 50-question golden dataset (half web, half document corpus; two-thirds outside AI), self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
@@ -268,7 +271,7 @@ RUN_DB_TESTS=1 RUN_MODEL_TESTS=1 RUN_WEB_TESTS=1 RUN_LLM_TESTS=1 pytest -q
 | `RUN_WEB_TESTS=1` | Live Tavily web-search test (needs `TAVILY_API_KEY`) |
 | `RUN_LLM_TESTS=1` | Live LLM call via Planner (needs `OPENAI_API_KEY`) |
 
-> **`RUN_DB_TESTS=1` wipes your local app data.** The tests use the database in `DATABASE_URL` (the same `research` database the app uses) and `TRUNCATE` the users, documents, chunks, sessions, evidence and reports tables before each test. LangGraph's checkpoint tables are *not* truncated. Back up anything you care about first, or point `DATABASE_URL` at a separate test database.
+> **`RUN_DB_TESTS=1` wipes your local app data.** The tests use the database in `DATABASE_URL` (the same `research` database the app uses) and `TRUNCATE` the users, documents, chunks, sessions, evidence and reports tables before each test. Back up anything you care about first, or point `DATABASE_URL` at a separate test database.
 
 Frontend checks:
 

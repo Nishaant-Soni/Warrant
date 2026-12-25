@@ -3,6 +3,7 @@ import logging
 from app.agents.citation_validator import (
     citation_validator_node,
     render_source_line,
+    strip_uncited_marks,
     validate_citations,
 )
 from app.models.evidence import Evidence
@@ -224,6 +225,54 @@ def test_bracketed_words_starting_with_ev_are_left_alone():
 
     assert "See the [evidence] and [events] notes [1]." in result.cleaned_report
     assert result.citations_valid is True
+
+
+def test_citation_after_the_full_stop_belongs_to_the_sentence_before_it():
+    # Was: the fake [ev:9] was read as part of the *next* sentence, so the fabricated claim
+    # stayed (and picked up a real source) while the true one was deleted.
+    report = "Fabricated claim. [ev:9] Real claim. [ev:0] End claim. [ev:0]"
+    result = validate_citations(report, _web_evidence(1))
+
+    assert "Fabricated claim" not in result.cleaned_report
+    assert "Real claim. [1] End claim. [1]" in result.cleaned_report
+
+
+def test_uncited_sentences_are_marked_without_changing_validity():
+    report = (
+        "RAG grounds answers in documents [ev:0]. The moon is made of green cheese. "
+        "It also cuts training cost. [ev:1]"
+    )
+    result = validate_citations(report, _web_evidence(2))
+
+    assert (
+        "documents [1]. The moon is made of green cheese. [uncited] "
+        "It also cuts training cost. [2]" in result.cleaned_report
+    )
+    assert result.cleaned_report.count("[uncited]") == 1
+    assert result.citations_valid is True  # every citation present still resolves
+    assert result.low_confidence is False
+
+
+def test_non_claims_are_not_marked_uncited():
+    report = (
+        "## A heading with several plain words\n"
+        "The main options to consider are:\n"
+        "1. Miranda v. Arizona set the rule for police [ev:0].\n"
+        "2. The plague is caused by *Y. pestis* bacteria [ev:0].\n"
+        "| a table row | with several plain words |\n"
+        "```\nsome code with several plain words\n```\n"
+        "That matters."
+    )
+    result = validate_citations(report, _web_evidence(1))
+    assert "[uncited]" not in result.cleaned_report
+
+
+def test_strip_uncited_marks_restores_the_text():
+    report = "Cited claim here [ev:0]. This one has no source."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert "This one has no source. [uncited]" in cleaned
+    assert "[uncited]" not in strip_uncited_marks(cleaned)
+    assert "This one has no source.\n" in strip_uncited_marks(cleaned)
 
 
 def test_render_source_line_for_web_and_rag():
