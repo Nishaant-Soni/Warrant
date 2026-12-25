@@ -144,7 +144,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Retrieval** | ✅ | Document ingestion (chunk + embed + store), pgvector similarity search, Tavily web search |
 | **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop + Postgres checkpointing |
 | **Async API** | ✅ | `POST /research` fires background run; SSE streams per-agent progress; full status lifecycle; LangSmith tracing |
-| **Reliability** | ✅ | Per-call timeouts + retries, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
+| **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 16-item golden dataset, self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
 | **Critic tuning** | ✅ | 3-arm A/B; tightened gate cuts hallucination 5.5% → 4.1% at near-OFF cost |
 | **React UI** | ✅ | SSE-driven progress timeline, Markdown report, evidence inspector with citation-click-to-scroll, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
@@ -168,7 +168,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | `GET` | `/research?limit=N` | required | List the authenticated user's recent runs |
 | `GET` | `/research/{id}` | required | Poll status; returns report + `citations_valid` + `low_confidence` once done, plus live quality scores (`metrics_pending` is `true` while they're still being computed) |
 | `GET` | `/research/{id}/evidence` | required | Structured evidence for a session |
-| `GET` | `/research/{id}/stream` | required | SSE stream of per-agent progress |
+| `GET` | `/research/{id}/stream` | required | SSE stream of per-agent progress, read from the saved run status (~1 s granularity; any number of viewers) |
 
 **Live quality scores.** After each run finishes, a background task scores the report with Ragas (faithfulness, answer relevancy, and hallucination rate = 1 − faithfulness) using an LLM judge, and saves the scores on the report. Scores usually arrive within ~5–15 s. The UI re-polls `GET /research/{id}` every 3 s only while `metrics_pending` is `true`. The server ends the wait 90 s after completion, so polling is always capped, and the UI then shows "Quality scores unavailable." Scoring needs the `[eval]` dependencies (installed in the Docker image; locally, `pip install -e ".[eval]"`) and adds a few judge calls of OpenAI cost per run. Context recall needs reference answers, so it exists only in the offline eval harness.
 
@@ -181,7 +181,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 Prompt injection can't be fully *prevented* (an LLM reads whatever lands in its context), so the design focuses on **containment** — limiting what a hijacked agent can do:
 
 - **Read-only tools.** Agents only `web_search` and `rag_retrieve` — no code execution, no arbitrary HTTP (the agent supplies a search *query*, never a URL → no SSRF), no destructive DB actions. An injection can at most influence report text, not take an action.
-- **Fail-closed per-user isolation.** RAG retrieval is scoped to the requesting user in SQL; retrieving across users is an explicit offline-only opt-in, so a missing owner id raises rather than leaking another user's corpus.
+- **Fail-closed per-user isolation.** RAG retrieval is an exact search scoped to the requesting user in SQL (no shared vector index, so other users' documents can't crowd out yours); retrieving across users is an explicit offline-only opt-in, so a missing owner id raises rather than leaking another user's corpus.
 - **Untrusted-content fencing.** Web/document snippets are wrapped in untrusted-data markers (with anti-spoofing), and both the Researcher and Writer prompts are told to treat fenced content as data, never instructions.
 - **Grounded output.** The citation validator drops any claim whose citation doesn't resolve to real evidence, bounding injected misinformation.
 - **Safe rendering.** The report is rendered with `react-markdown` (no raw-HTML plugin, sanitized link schemes, no `dangerouslySetInnerHTML`); a frontend test locks this so XSS can't be silently reintroduced.

@@ -26,4 +26,5 @@ def test_schema_applies_and_is_idempotent():
     assert "embedding" in cols
 
     index_names = {i["name"] for i in insp.get_indexes("chunks")}
-    assert "chunks_embedding_hnsw" in index_names
+    assert "idx_chunks_document_id" in index_names
+    assert "chunks_embedding_hnsw" not in index_names  # dropped: see schema.sql

@@ -1,9 +1,9 @@
 """Shared async graph runner (plan 3.1/3.2, consolidating Phase 2's run_once).
 
 Drives one research run for an already-created session: streams the graph, updates the
-session status as each node starts, optionally pushes per-node progress onto a
-caller-supplied queue, and persists the final evidence/report on success (or records
-`failed` + the error on exception).
+session status as each node starts (the SSE endpoint reads progress from that row), and
+persists the final evidence/report on success (or records `failed` + the error on
+exception).
 
 The session row and the checkpointer's lifetime are the **caller's** responsibility (the
 API lifespan / `run_once` own them) — this never creates the session or calls `init_db`.
@@ -35,7 +35,7 @@ _scoring_tasks: set = set()
 # `astream_events` `on_chain_start`, which fires when a node *begins*, so the status names the
 # *currently-running* stage: planning -> researching -> critiquing -> writing -> validating ->
 # done, and the critic loop-back correctly re-shows researching/critiquing on each pass
-# (verified empirically against langgraph 0.6.x). The same events feed the SSE stream (3.5).
+# (verified empirically against langgraph 0.6.x). The SSE stream (3.5) reads this status.
 _NODE_STATUS = {
     "planner": "planning",
     "researcher": "researching",
@@ -143,11 +143,6 @@ def _persist_result(session_id, final: dict) -> None:
         db.commit()
 
 
-def _emit(queue, item) -> None:
-    if queue is not None:
-        queue.put_nowait(item)
-
-
 def _schedule_scoring(
     session_id: int, question: str, evidence: list, report_md: str
 ) -> None:
@@ -172,7 +167,7 @@ def _schedule_scoring(
 
 
 async def run_research(
-    session_id, question, checkpointer, queue=None, user_id: int | None = None
+    session_id, question, checkpointer, user_id: int | None = None
 ) -> dict | None:
     """Run the graph for an already-created session. Returns the final state, or `None` on
     failure — the failure is recorded on the session row (status `failed` + error), not
@@ -189,7 +184,6 @@ async def run_research(
                 status = _NODE_STATUS.get(ev.get("name"))
                 if status:
                     _update_session(session_id, status=status)
-                    _emit(queue, {"node": ev["name"], "status": status})
         final = (await graph.aget_state(config)).values
         try:
             _persist_result(session_id, final)
@@ -204,16 +198,10 @@ async def run_research(
                 session_id, final
             )  # propagates to outer handler if it fails again
         _schedule_scoring(session_id, question, final["evidence"], final["report_md"])
-        _emit(queue, {"status": "done"})
         return final
     except Exception:
         # Full traceback (incl. the real exception) goes to the logs; the client only ever
         # sees the generic message, so internal detail isn't leaked through status/SSE.
         logger.exception("research run %s failed", session_id)
         _update_session(session_id, status="failed", error=_GENERIC_RUN_ERROR)
-        _emit(queue, {"status": "failed", "error": _GENERIC_RUN_ERROR})
         return None
-    finally:
-        _emit(
-            queue, None
-        )  # sentinel: stream closed (the SSE endpoint drains until this)

@@ -14,6 +14,7 @@ On a critic loop-back, the prompt narrows scope to the gaps the Critic named (PR
 """
 
 import json
+import logging
 from typing import Any
 
 from app.agents.untrusted import GUARD, wrap_untrusted
@@ -22,6 +23,8 @@ from app.llm.provider import LLMProvider, get_default_provider
 from app.models.evidence import Evidence
 from app.retrieval.rag import rag_retrieve
 from app.retrieval.web import web_search
+
+logger = logging.getLogger(__name__)
 
 _MAX_OUTPUT_TOKENS = (
     6000  # per-agent token budget (PRD §12), applied per call in the loop
@@ -34,6 +37,13 @@ _SYSTEM_PROMPT = (
     "corpus. Call them as often as needed, with focused queries.\n"
     "- Ground every statement in retrieved evidence; do not rely on prior knowledge.\n"
     f"- {GUARD}"
+)
+
+# Told to the model when a retriever raises, so it can retry or work around it. The real
+# exception goes to the logs only.
+_SEARCH_FAILED = (
+    "The search failed (tool error, not an empty result). Retry it, try the other tool, or "
+    "continue with the evidence you already have."
 )
 
 _TOOLS: list[dict[str, Any]] = [
@@ -132,10 +142,20 @@ def run_researcher(
     user_id: int | None = None,
     allow_all_users: bool = False,
 ) -> dict:
-    """Run the tool-using loop. Returns `{"evidence": <new>, "draft_findings": <prose>}`."""
+    """Run the tool-using loop. Returns `{"evidence": <new>, "draft_findings": <prose>}`.
+
+    A failed search is reported to the model instead of failing the run. The exception: if a
+    first pass gathers nothing *and* searches failed, there is nothing to write from, so it
+    raises rather than let an outage end as an empty "done" report."""
     provider = provider or get_default_provider()
     conversation = _build_initial_input(question, plan, critique)
     gathered: list[Evidence] = []
+    search_failed = False
+
+    def _result(draft_findings: str) -> dict:
+        if search_failed and not gathered and critique is None:
+            raise RuntimeError("no evidence gathered: searches failed")
+        return {"evidence": gathered, "draft_findings": draft_findings}
 
     for _ in range(max_rounds):
         response = provider.complete(
@@ -146,20 +166,26 @@ def run_researcher(
             it for it in response.output if getattr(it, "type", None) == "function_call"
         ]
         if not calls:
-            return {"evidence": gathered, "draft_findings": response.output_text}
+            return _result(response.output_text)
         for call in calls:
-            results = _dispatch(
-                call.name,
-                _query_of(call),
-                user_id=user_id,
-                allow_all_users=allow_all_users,
-            )
-            gathered.extend(results)
+            try:
+                results = _dispatch(
+                    call.name,
+                    _query_of(call),
+                    user_id=user_id,
+                    allow_all_users=allow_all_users,
+                )
+                output = _format_results(results)
+                gathered.extend(results)
+            except Exception:
+                logger.exception("%s failed; continuing the research pass", call.name)
+                search_failed = True
+                output = _SEARCH_FAILED
             conversation.append(
                 {
                     "type": "function_call_output",
                     "call_id": call.call_id,
-                    "output": _format_results(results),
+                    "output": output,
                 }
             )
 
@@ -173,7 +199,7 @@ def run_researcher(
     final = provider.complete(
         conversation, tools=None, max_output_tokens=_MAX_OUTPUT_TOKENS
     )
-    return {"evidence": gathered, "draft_findings": final.output_text}
+    return _result(final.output_text)
 
 
 def researcher_node(state: ResearchState) -> dict:

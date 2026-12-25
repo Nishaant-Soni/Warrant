@@ -75,10 +75,12 @@ ALTER TABLE reports ADD COLUMN IF NOT EXISTS faithfulness DOUBLE PRECISION;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS answer_relevancy DOUBLE PRECISION;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS hallucination_rate DOUBLE PRECISION;
 
--- Approximate-nearest-neighbour index for similarity search (PRD §8). Cosine ops match
--- the normalized embeddings produced in app/embeddings.py.
-CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw
-    ON chunks USING hnsw (embedding vector_cosine_ops);
+-- Similarity search is exact, over one user's chunks (found via this index). A shared HNSW
+-- index is deliberately absent: Postgres searches it across all users *before* the per-user
+-- filter, so a small corpus could be crowded out and return nothing. The DROP converges
+-- volumes created when that index existed.
+DROP INDEX IF EXISTS chunks_embedding_hnsw;
+CREATE INDEX IF NOT EXISTS idx_chunks_document_id ON chunks(document_id);
 
 -- Phase 6: Authentication (plan 6.1).
 -- `users` and `refresh_tokens` are new tables — CREATE IF NOT EXISTS is fully idempotent.

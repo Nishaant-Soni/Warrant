@@ -50,6 +50,36 @@ def test_planner_node_populates_plan(monkeypatch):
     assert update == {"plan": subs}
 
 
+class _SequenceProvider:
+    """Returns each raw reply in turn; counts the calls."""
+
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.calls = 0
+
+    def complete(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        return SimpleNamespace(output_text=self._replies.pop(0))
+
+
+BAD_REPLIES = ["", "not json", '{"questions": ["a"]}', '{"sub_questions": []}', "[]"]
+
+
+@pytest.mark.parametrize("bad", BAD_REPLIES)
+def test_plan_research_retries_an_unusable_reply(bad):
+    provider = _SequenceProvider(bad, '{"sub_questions": ["a?"]}')
+    assert planner.plan_research("q", provider=provider) == ["a?"]
+    assert provider.calls == 2
+
+
+@pytest.mark.parametrize("bad", BAD_REPLIES)
+def test_plan_research_raises_after_the_retry(bad):
+    provider = _SequenceProvider(bad, bad)
+    with pytest.raises(RuntimeError, match="no usable plan"):
+        planner.plan_research("q", provider=provider)
+    assert provider.calls == 2
+
+
 @pytest.mark.skipif(
     os.environ.get("RUN_LLM_TESTS") != "1",
     reason="set RUN_LLM_TESTS=1 with a real OPENAI_API_KEY (live LLM call)",

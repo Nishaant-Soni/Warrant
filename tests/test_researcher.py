@@ -107,6 +107,58 @@ def test_node_reads_state(recorded_retrievers):
     assert set(out) == {"evidence", "draft_findings"}
 
 
+def _failing_search(*args, **kwargs):
+    raise TimeoutError("secret-internal-detail")
+
+
+def test_failed_search_is_reported_to_model_and_run_continues(
+    recorded_retrievers, monkeypatch
+):
+    monkeypatch.setattr(researcher, "web_search", _failing_search)
+    provider = _ScriptedProvider(
+        [
+            _response([_fn_call("web_search", "q1")]),
+            _response([_fn_call("rag_retrieve", "q2", call_id="c2")]),
+            _response([], text="Findings from the corpus."),
+        ]
+    )
+    result = researcher.run_researcher("Q", ["sub1"], provider=provider)
+
+    assert [e.retriever for e in result["evidence"]] == ["rag"]
+    # The model was told the tool failed (every call needs an output), without internals.
+    output = next(
+        m
+        for m in provider.calls[1][0]
+        if isinstance(m, dict) and m.get("type") == "function_call_output"
+    )
+    assert output["call_id"] == "c1"
+    assert "search failed" in output["output"]
+    assert "secret-internal-detail" not in output["output"]
+
+
+def test_total_search_outage_fails_the_first_pass(monkeypatch):
+    # Nothing gathered because searches failed: fail, don't write an empty "done" report.
+    monkeypatch.setattr(researcher, "web_search", _failing_search)
+    provider = _ScriptedProvider(
+        [_response([_fn_call("web_search", "q1")]), _response([], text="nothing")]
+    )
+    with pytest.raises(RuntimeError, match="searches failed"):
+        researcher.run_researcher("Q", ["sub1"], provider=provider)
+
+
+def test_search_outage_on_loop_back_keeps_earlier_evidence_usable(monkeypatch):
+    # The first pass already put evidence on state, so an empty second pass is not fatal.
+    monkeypatch.setattr(researcher, "web_search", _failing_search)
+    provider = _ScriptedProvider(
+        [_response([_fn_call("web_search", "q1")]), _response([], text="nothing new")]
+    )
+    critique = Critique(groundedness=0.4, needs_more_research=True, gaps=["a", "b"])
+    result = researcher.run_researcher(
+        "Q", ["sub1"], critique=critique, provider=provider
+    )
+    assert result == {"evidence": [], "draft_findings": "nothing new"}
+
+
 @pytest.mark.skipif(
     os.environ.get("RUN_LLM_TESTS") != "1",
     reason="set RUN_LLM_TESTS=1 with a real OPENAI_API_KEY (live LLM + tool-calling protocol)",

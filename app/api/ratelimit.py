@@ -9,8 +9,7 @@ Read-only polling endpoints (GET `/research/{id}`, `/stream`, the recent-runs li
 are deliberately NOT limited — the UI polls them and a limit there would throttle the user's
 own live progress view.
 
-Storage is in-memory (single-process), consistent with the in-process progress queue
-(`app/api/progress.py`); Redis is the documented multi-worker scale path for both.
+Storage is in-memory (single-process); Redis is the documented multi-worker scale path.
 
 IP identity uses the direct socket address (`request.client.host`) and does NOT parse
 `X-Forwarded-For`. Correct for the committed deployment (browser -> API directly, single

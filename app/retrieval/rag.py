@@ -21,7 +21,8 @@ def rag_retrieve(
     A bare `user_id=None` raises — so a future API call site that forgets to pass the owner
     cannot silently read another user's corpus (the dangerous default this guard removes).
 
-    Uses cosine distance (matches the HNSW cosine index and normalized embeddings).
+    Exact search by cosine distance (matches the normalized embeddings). There is no vector
+    index on purpose — see the note in schema.sql.
     """
     if user_id is None and not allow_all_users:
         raise ValueError(

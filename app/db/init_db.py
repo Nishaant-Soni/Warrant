@@ -57,7 +57,7 @@ async def init_db(checkpointer) -> None:
 # Terminal session statuses: anything else means a run was in flight when the API last
 # stopped (deploy, OOM, crash, dev rebuild). The startup sweep below promotes them to
 # `failed` so the UI / API consumers see an honest terminal state instead of a zombie.
-_TERMINAL_STATUSES = ("done", "failed")
+TERMINAL_STATUSES = ("done", "failed")
 _ABANDONED_ERROR = "The run was interrupted by a server restart."
 
 
@@ -102,7 +102,7 @@ def mark_abandoned_sessions() -> int:
     with SessionLocal() as db:
         result = db.execute(
             update(ResearchSession)
-            .where(~ResearchSession.status.in_(_TERMINAL_STATUSES))
+            .where(~ResearchSession.status.in_(TERMINAL_STATUSES))
             .values(status="failed", error=_ABANDONED_ERROR, completed_at=now)
         )
         db.commit()
