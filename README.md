@@ -10,30 +10,33 @@ A production-grade multi-agent system that accepts a research question, plans an
 
 ## Measured results
 
-Evaluated against a [16-item golden dataset](eval/golden.jsonl) covering RAG, LLM inference, and retrieval engineering. All numbers are for the **tightened critic gate** (production config):
+Measured on 2026-12-25 on a [50-question golden dataset](eval/golden.jsonl): half answered from the web, half from documents, and 34 of the 50 outside AI. These are for the production config (critic loop on):
 
 | Metric | Score |
 |---|---|
-| **Citation accuracy** | **100%** |
-| **Faithfulness** | **95.9%** |
-| **Answer relevancy** | **90.2%** |
-| **Context recall** | **96.9%** |
-| **Hallucination rate** (1 − faithfulness) | **4.1%** |
-| Latency / item | 46.5 s |
+| **Citation accuracy** (every citation points to real evidence) | **100%** |
+| **Faithfulness** | **98.2%** |
+| **Answer relevancy** | **89.3%** |
+| **Context recall** | **98.0%** |
+| **Hallucination rate** (1 − faithfulness) | **1.8%** |
+| Latency / item | 20.1 s |
+| Cost / item (excluding the eval judge) | $0.027 |
 
-### Critic-loop 3-arm evaluation
+Full report: [`eval/results/20261225T224704Z.md`](eval/results/20261225T224704Z.md)
 
-The critic loop was tuned across three arms. The key finding: the original `needs_more_research` gate was over-eager — it fired on every item and produced a net-wash 7-help / 7-hurt picture at 2× cost. Tightening to **two independent signals** (low groundedness *and* multiple named gaps) cut hallucination by ~25% at near-OFF cost:
+### Does the critic loop help?
 
-| Arm | Hallucination rate | Latency / item |
+Not measurably. The same 50 questions were run with the loop on and off:
+
+| | Loop on | Loop off |
 |---|---|---|
-| Original gate (`needs_more_research`) | 5.5% | 77.6 s |
-| Gate OFF (no loop-back) | 4.8% | 40.6 s |
-| **Tightened** (`groundedness < 0.70 AND gaps ≥ 2`) | **4.1%** | 46.5 s |
+| Hallucination rate | 1.8% | 2.4% |
+| Latency / item | 20.1 s | 19.7 s |
+| Cost / item | $0.0273 | $0.0270 |
 
-The tightened gate fires on exactly 3 of 16 items — precisely where a second research pass is worth paying for. Full 3-way breakdown: [`eval/results/critic_three_way.md`](eval/results/critic_three_way.md)
+The 0.6-point gap has a 95% interval of −0.6 to +2.0 points, so it could be chance. The loop fired on only 3 of 50 questions, and hallucination fell on one of those and rose slightly on the other two. The gap comes from the 47 questions where the loop never fired and both runs did the same work, which makes it run-to-run variation. When the loop does fire, it roughly doubles that question's time and cost.
 
-> **Caveat (n=16).** Run-to-run noise floor on aggregate hallucination is ≈ ±1–2 pp at this dataset size. The direction (tightened ≤ original on hallucination, tightened ≈ OFF on cost) is robust as verified after more live runs and testing.
+It stays on as a cheap safety net for weak first passes, not as a proven accuracy gain. Comparison: [`critic_on_vs_off_50.md`](eval/results/critic_on_vs_off_50.md). An earlier [16-question experiment](eval/results/critic_three_way.md) showed that the original, looser trigger fired far too often and cost about twice as much; its hallucination differences were also within noise.
 
 ---
 
@@ -145,8 +148,8 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop + Postgres checkpointing |
 | **Async API** | ✅ | `POST /research` fires background run; SSE streams per-agent progress; full status lifecycle; LangSmith tracing |
 | **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
-| **Eval harness** | ✅ | 16-item golden dataset, self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
-| **Critic tuning** | ✅ | 3-arm A/B; tightened gate cuts hallucination 5.5% → 4.1% at near-OFF cost |
+| **Eval harness** | ✅ | 50-question golden dataset (half web, half document corpus; two-thirds outside AI), self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
+| **Critic tuning** | ✅ | Tightened gate avoids the original's ~2× cost; no measurable effect on hallucination (n=50) |
 | **React UI** | ✅ | SSE-driven progress timeline, Markdown report, evidence inspector with citation-click-to-scroll, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
 | **Authentication** | ✅ | JWT httpOnly cookies (access + refresh); rotation backed by `refresh_tokens` table; per-user data isolation (sessions, documents, fail-closed RAG scoping); React login/signup UI with transparent auto-refresh |
 
@@ -222,7 +225,7 @@ npm run dev                             # http://localhost:5173
 docker compose up -d db
 pip install -e ".[eval]"                 # Ragas + LangChain judge stack (pinned)
 
-# Full pipeline over all 16 golden items (~30–60 min, costs LLM tokens)
+# Full pipeline over all 50 golden items (~20 min, about $1.40 plus ~$1.20 to score)
 python -m eval.run
 
 # Cheaper alternatives
@@ -240,6 +243,8 @@ python -m eval.compare \
   --name my_experiment \
   --label-a "Variant A" --label-b "Variant B"
 ```
+
+The golden set covers AI plus medicine, law, economics, history, environment, science, arts, sport and more. Every reference fact was checked against the pages listed in the item's `sources`. The five `fictional-org` questions are about invented organisations, so only the document corpus can answer them; one tests whether a newer policy is preferred over an outdated one. The eval runs in its own database (`<app database>_eval`, created automatically on the same server), so users' uploads can't affect the scores. Each report lists the items where the critic loop fired.
 
 Artifacts land in `eval/runs/<run-id>/` (gitignored). Per item: `report.md`, `evidence.jsonl`, `result.json`. Run-level: `scores.json`, `meta.json`, `retrievability.json`.
 

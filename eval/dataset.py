@@ -1,7 +1,7 @@
 """Golden eval dataset (IMPLEMENTATION_PLAN.md 4.1).
 
-Loads and schema-validates `eval/golden.jsonl`: 15-20 research questions, each with a
-target evidence source, reference key facts, and either acceptable web domains (web
+Loads and schema-validates `eval/golden.jsonl`: 45-60 research questions, each with a
+domain, a target evidence source, reference key facts, and either acceptable web domains (web
 items) or supporting corpus docs (corpus items).
 
 `key_facts` is the ground truth for Ragas `context_recall` (4.2): the loader exposes it
@@ -19,20 +19,24 @@ from pydantic import BaseModel, Field
 _EVAL_DIR = Path(__file__).parent
 _CORPUS_DIR = _EVAL_DIR / "corpus"
 _GOLDEN_PATH = _EVAL_DIR / "golden.jsonl"
-_MIN_ITEMS = 15
-_MAX_ITEMS = 20
+_MIN_ITEMS = 45
+_MAX_ITEMS = 60
 
 
 class GoldenItem(BaseModel):
     """One golden question. `source_docs` lists corpus filenames (under eval/corpus/) whose
-    text supports `key_facts`; required for corpus items, empty for web items."""
+    text supports `key_facts`; required for corpus items, empty for web items. `sources` are
+    pages the key facts were checked against. Items in the `fictional-org` domain are about
+    invented organisations (so only the corpus can answer them) and have no sources."""
 
     id: str
+    domain: str
     question: str
     target: Literal["web", "corpus"]
     key_facts: list[str] = Field(min_length=1)
     acceptable_domains: list[str] = []
     source_docs: list[str] = []
+    sources: list[str] = []
 
     @property
     def reference(self) -> str:

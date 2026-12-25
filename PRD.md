@@ -208,7 +208,7 @@ Research runs are dispatched as background tasks; the client polls or subscribes
 
 ## 10. Evaluation strategy (the differentiator)
 
-A small **golden dataset** of ~15–20 research questions, each with a known set of acceptable source domains and reference key facts. The eval harness runs the full pipeline over the set and reports:
+A **golden dataset** of 50 research questions across AI and non-technical fields, each with a known set of acceptable source domains and reference key facts. The eval harness runs the full pipeline over the set and reports:
 
 - **Faithfulness / groundedness** — fraction of report claims supported by retrieved evidence (Ragas).
 - **Answer relevance** — does the report actually address the question (Ragas).
@@ -217,7 +217,7 @@ A small **golden dataset** of ~15–20 research questions, each with a known set
 - **Hallucination rate** — claims with no supporting evidence (inverse of faithfulness, surfaced explicitly because it's the headline number).
 - **Latency and cost per run** — latency from wall-clock timing of each run; cost from LangSmith token usage.
 
-Results are written to a versioned report so iterations are comparable. A 3-arm experiment (original gate / gate OFF / tightened gate) was run over the 16-item golden set. Key outcome: the tightened gate (`groundedness < 0.70 AND gaps ≥ 2`) cut hallucination rate from **5.5% → 4.1%** (~25% relative reduction) vs. the original over-eager gate, at near-OFF cost. The original gate fired on every item and produced a 7-help / 7-hurt / 2-tied wash; the tightened gate fires on only 3 of 16 items — exactly where a second research pass is worth paying for. Full results: `eval/results/critic_three_way.md`.
+Results are written to a versioned report so iterations are comparable. A 3-arm experiment (original gate / gate OFF / tightened gate) was run over the original 16-item golden set. It showed the original gate fired on every item at about twice the cost, so the tightened gate was kept. A 50-question rerun (2026-12-25) found no measurable effect of the loop on hallucination: 1.8% on vs 2.4% off, 95% interval of the gap −0.6 to +2.0 points, with the loop firing on 3 of 50. Full results: `eval/results/critic_three_way.md`.
 
 ---
 
@@ -260,7 +260,7 @@ LangSmith captures every agent's prompt, output, token usage, latency, and the f
 
 The project is "done" and demo-ready when: an end-to-end run completes in under ~3 minutes; citation accuracy is 100% (validator passes); faithfulness exceeds ~0.9 on the golden set; the entire system comes up with one `docker-compose up`; and the README leads with a measured hallucination-rate improvement attributable to the Critic loop.
 
-**Achieved (tightened-gate arm, n=16 golden set):** citation accuracy 100% ✓, faithfulness 95.9% ✓, hallucination rate 4.1% (down from 5.5% with original gate) ✓, latency 46.5 s/item ✓, one-command bring-up verified ✓.
+**Achieved (n=50 golden set, 2026-12-25):** citation accuracy 100% ✓, faithfulness 98.2% ✓, latency 20.1 s/item ✓, one-command bring-up verified ✓. **Not achieved:** a measured hallucination improvement attributable to the Critic loop (1.8% on vs 2.4% off is within noise).
 
 ## 15. Key risks and mitigations
 

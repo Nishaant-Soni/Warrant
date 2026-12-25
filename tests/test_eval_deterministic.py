@@ -10,6 +10,7 @@ from pathlib import Path
 from eval.metrics.deterministic import (
     citation_accuracy_aggregate,
     citation_accuracy_per_item,
+    critic_loop_fired,
 )
 from eval.score import score_run
 
@@ -31,6 +32,22 @@ def test_no_orphans_is_perfect_accuracy():
 def test_failed_item_returns_none_not_zero():
     # Distinguishing "scored 0" from "wasn't scored" is the whole point of the None signal.
     assert citation_accuracy_per_item({"failed": True, "error": "boom"}) is None
+
+
+# --- critic_loop_fired --------------------------------------------------------
+
+
+def test_critic_loop_fired_lists_items_and_skips_failed():
+    results = {
+        "a": {"critic_loop_fired": True},
+        "b": {"critic_loop_fired": False},
+        "c": {"failed": True},
+    }
+    assert critic_loop_fired(results) == ["a"]
+
+
+def test_critic_loop_fired_is_unknown_for_older_runs():
+    assert critic_loop_fired({"a": {"stripped_fraction": 0.0}}) is None
 
 
 # --- citation_accuracy_aggregate --------------------------------------------

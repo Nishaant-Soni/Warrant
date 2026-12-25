@@ -24,16 +24,21 @@ logger = logging.getLogger(__name__)
 
 
 # OpenAI pricing for `gpt-5.4-mini` in USD per 1M tokens.
-# Updated 2026-06-08. Re-check + bump on any vendor price change (eval results are versioned,
-# so changing this table starts a new pricing era — old run reports stay correct).
+# Checked 2026-12-25 at https://developers.openai.com/api/docs/pricing (standard tier).
+# Reports from before that date used 0.25 / 2.00, so their dollar figures are too low.
 @dataclass(frozen=True)
 class ModelPrice:
     prompt_per_million: float
+    cached_prompt_per_million: float
     completion_per_million: float
 
 
 _PRICES: dict[str, ModelPrice] = {
-    "gpt-5.4-mini": ModelPrice(prompt_per_million=0.25, completion_per_million=2.00),
+    "gpt-5.4-mini": ModelPrice(
+        prompt_per_million=0.75,
+        cached_prompt_per_million=0.075,
+        completion_per_million=4.50,
+    ),
 }
 _DEFAULT_MODEL = "gpt-5.4-mini"
 
@@ -109,18 +114,21 @@ def _cost_for_one_item(client, project: str, run_id: str, item_id: str) -> float
     root = roots[0]
 
     # Walk the trace for LLM child spans; iterator paginates internally.
-    prompt_tokens = 0
+    prompt_tokens = 0  # includes the cached ones
+    cached_tokens = 0
     completion_tokens = 0
     for child in client.list_runs(
         project_name=project, trace_id=root.trace_id, run_type="llm"
     ):
         prompt_tokens += child.prompt_tokens or 0
+        cached_tokens += (child.prompt_token_details or {}).get("cache_read", 0)
         completion_tokens += child.completion_tokens or 0
 
     # Single-model runtime today; if multi-model ever lands, sum per-model and add here.
     price = _price_for(_DEFAULT_MODEL)
     cost_usd = (
-        prompt_tokens * price.prompt_per_million / 1_000_000
+        (prompt_tokens - cached_tokens) * price.prompt_per_million / 1_000_000
+        + cached_tokens * price.cached_prompt_per_million / 1_000_000
         + completion_tokens * price.completion_per_million / 1_000_000
     )
     return cost_usd
