@@ -41,9 +41,20 @@ function transformCitations(
 ): React.ReactNode {
   return React.Children.map(children, (child) => {
     if (typeof child !== "string") return child;
-    const parts = child.split(/(\[\d+\])/g);
+    const parts = child.split(/(\[\d+\]|\[uncited\])/g);
     if (parts.length === 1) return child;
     return parts.map((part, i) => {
+      if (part === "[uncited]") {
+        return (
+          <span
+            key={i}
+            title="This sentence has no citation of its own"
+            className="mx-0.5 inline-flex rounded-full border border-amber-300/20 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] text-amber-100"
+          >
+            uncited
+          </span>
+        );
+      }
       const match = part.match(/^\[(\d+)\]$/);
       if (!match) return part;
       const n = parseInt(match[1], 10);

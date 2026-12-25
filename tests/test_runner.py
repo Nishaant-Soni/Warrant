@@ -1,5 +1,5 @@
 """Shared runner tests (plan 3.1/3.2): status lifecycle, final persist, clean failure,
-and per-stage status updates. DB-gated (real checkpointer + Postgres); the graph nodes are
+and per-stage status updates. DB-gated (real Postgres); the graph nodes are
 stubbed so no LLM is needed."""
 
 import asyncio
@@ -80,23 +80,15 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
     _stub_nodes(monkeypatch)
     scoring_calls = _record_scoring(monkeypatch)
     statuses = _record_statuses(monkeypatch)
-    from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import Report, ResearchSession
     from app.db.session import SessionLocal
     from app.graph.runner import run_research
 
     session_id = _new_session()
-    finals: list = []
 
-    async def _body():
-        async with checkpointer_cm() as checkpointer:
-            await init_db(checkpointer)
-            final = await run_research(session_id, "Q", checkpointer)
-            assert final is not None
-            assert final["citations_valid"] is True
-            finals.append(final)
-
-    asyncio.run(_body())
+    final = asyncio.run(run_research(session_id, "Q"))
+    assert final is not None
+    assert final["citations_valid"] is True
 
     # Session closed out as done, with the low-confidence signal persisted.
     with SessionLocal() as db:
@@ -111,7 +103,7 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
         assert report.citations_valid is True
 
     # Per-run Ragas scoring is scheduled once, after a successful persist.
-    assert scoring_calls == [(session_id, "Q", finals[0]["evidence"], "report")]
+    assert scoring_calls == [(session_id, "Q", final["evidence"], "report")]
 
     assert statuses == [
         "planning",
@@ -125,7 +117,7 @@ def test_run_research_drives_status_persists_and_emits(monkeypatch):
 @requires_db
 def test_persist_nulls_dangling_chunk_reference():
     """A source_chunk_id with no chunk row must not FK-fail the whole persist (the bug we hit
-    on a stale checkpoint) — it degrades to an unlinked row; valid references are kept."""
+    on a stale run) — it degrades to an unlinked row; valid references are kept."""
     from app.db.models import Chunk, Document
     from app.db.models import Evidence as EvidenceRow
     from app.db.models import ResearchSession
@@ -230,20 +222,14 @@ def test_run_research_records_failure(monkeypatch):
     scoring_calls = _record_scoring(monkeypatch)
     statuses = _record_statuses(monkeypatch)
 
-    from app.db.init_db import checkpointer_cm, init_db
     from app.db.models import ResearchSession
     from app.db.session import SessionLocal
     from app.graph.runner import run_research
 
     session_id = _new_session()
 
-    async def _body():
-        async with checkpointer_cm() as checkpointer:
-            await init_db(checkpointer)
-            result = await run_research(session_id, "Q", checkpointer)
-            assert result is None  # failure is recorded, not raised
-
-    asyncio.run(_body())
+    # failure is recorded, not raised
+    assert asyncio.run(run_research(session_id, "Q")) is None
 
     from app.graph.runner import _GENERIC_RUN_ERROR
 
@@ -256,3 +242,42 @@ def test_run_research_records_failure(monkeypatch):
 
     assert statuses[-1] == "failed"
     assert scoring_calls == []  # a failed run is never scored
+
+
+@requires_db
+def test_run_research_keeps_evidence_from_both_passes(monkeypatch):
+    """The final state comes from the graph's own end event; it must hold the evidence merged
+    across a critic loop-back, not just the last node's output."""
+    from app.graph.runner import run_research
+    from app.models.evidence import Evidence
+
+    _stub_nodes(monkeypatch)
+    _record_scoring(monkeypatch)
+    passes: list[int] = []
+
+    def _researcher(state):
+        passes.append(1)
+        n = len(passes)
+        return {
+            "evidence": [
+                Evidence(
+                    content=f"e{n}", source_url=f"https://e{n}.com", retriever="web"
+                )
+            ],
+            "draft_findings": "d",
+        }
+
+    monkeypatch.setattr(build, "researcher_node", _researcher)
+    monkeypatch.setattr(
+        build,
+        "critic_node",
+        lambda s: {
+            "critique": Critique(
+                groundedness=0.2, needs_more_research=True, gaps=["g1", "g2"]
+            )
+        },
+    )
+
+    final = asyncio.run(run_research(_new_session(), "Q"))
+    assert final is not None
+    assert [e.content for e in final["evidence"]] == ["e1", "e2"]

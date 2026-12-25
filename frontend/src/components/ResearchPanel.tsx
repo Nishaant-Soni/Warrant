@@ -385,6 +385,7 @@ export function ResearchPanel({ sessionId }: Props) {
 
   const isDone = status === "done";
   const isFailed = status === "failed";
+  const uncitedCount = reportMd?.match(/\[uncited\]/g)?.length ?? 0;
 
   return (
     <div className="space-y-5">
@@ -406,6 +407,14 @@ export function ResearchPanel({ sessionId }: Props) {
               {citationsValid === true && (
                 <span className="status-pill bg-emerald-400/12 text-emerald-100 ring-1 ring-emerald-300/20">
                   citations valid
+                </span>
+              )}
+              {uncitedCount > 0 && (
+                <span
+                  title="Sentences in the report with no citation of their own"
+                  className="status-pill bg-amber-400/12 text-amber-100 ring-1 ring-amber-300/20"
+                >
+                  {uncitedCount} uncited
                 </span>
               )}
               {lowConfidence && (

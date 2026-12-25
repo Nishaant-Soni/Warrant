@@ -24,6 +24,12 @@ citation must never pass through as if the sentence were clean. The same goes fo
 display-style markers (`[1]`) in the Writer's output: display numbers are assigned only here,
 so a `[n]` from the Writer resolves to nothing (and the UI would render it as a citation).
 
+Citation placement: the Writer cites both before the full stop (`Claim [ev:0].`) and after it
+(`Claim. [ev:0] Next claim.`). Citations after a full stop belong to the sentence they follow.
+
+Uncited sentences are kept but marked `[uncited]`, so a reader can see which statements have no
+source of their own (they may be covered by a citation later in the paragraph, or by none).
+
 `citations_valid` records whether the Writer's *original* report followed the format with every
 reference resolving and at least one citation present. A report that ends up with no citations
 at all is also flagged `low_confidence`.
@@ -48,11 +54,16 @@ _EV_TOKEN_RE = re.compile(r"\[\s*ev(?![a-z])[^\]\n]*\]", re.IGNORECASE)
 # A display-style marker the Writer must never emit. Not preceded by a word character, so
 # indexing like `chunks[0]` in prose or inline code is not caught.
 _BARE_NUM_RE = re.compile(r"(?<!\w)\[\d+\]")
-# Sentence boundary: a `.`/`!`/`?` followed by whitespace. Deterministic and body-only.
+# Sentence boundary: a `.`/`!`/`?`, plus any citations directly after it, followed by
+# whitespace. Never splits *before* a citation: `Claim. [ev:0] Next.` is `Claim. [ev:0]` +
+# `Next.`, so a citation always stays with the sentence it follows.
 # Naked, this splits on internal periods in common abbreviations (e.g. "U.S.") and would
 # leave dangling fragments after stripping. We pre-protect a small list of abbreviations
 # below — failing safe (any drop covers the whole real sentence, never half of it).
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_CITE_TOKEN = r"\[(?:\s*ev(?![a-z])[^\]\n]*|\d+)\]"
+_SENTENCE_END_RE = re.compile(
+    rf"[.!?](?:\s*{_CITE_TOKEN})*(?P<gap>\s+)(?!{_CITE_TOKEN})", re.IGNORECASE
+)
 _SOURCES_HEADER_RE = re.compile(
     r"^\s{0,3}#{1,6}\s*sources\b.*$", re.IGNORECASE | re.MULTILINE
 )
@@ -85,11 +96,16 @@ _ABBREVIATIONS = (
     "Co.",
     "Corp.",
 )
-_ABBREV_RE = re.compile("|".join(re.escape(a) for a in _ABBREVIATIONS))
+# Plus single initials ("Y. pestis", "J. Smith") and the "v." of case names.
+_ABBREV_RE = re.compile(
+    "|".join(re.escape(a) for a in _ABBREVIATIONS) + r"|(?<!\w)(?:[A-Z]|v)\."
+)
 _DOT_PLACEHOLDER = "\x00"  # NUL: can't legally appear in the Writer's Markdown output
 # If more than this fraction of cited claims must be stripped, the report is too thin to trust.
 _LOW_CONFIDENCE_THRESHOLD = 0.5
 _SOURCES_HEADING = "## Sources"
+UNCITED_MARK = "[uncited]"
+_MIN_CLAIM_WORDS = 4  # shorter pieces ("That distinction matters.") aren't worth a flag
 
 
 @dataclass
@@ -130,8 +146,10 @@ def validate_citations(report_md: str, evidence: list[Evidence]) -> CitationRepo
     if unresolved or unreadable:
         body, stripped_fraction = _strip_orphan_sentences(body, valid_max=n)
 
-    cleaned = _renumber_and_attach_sources(body, evidence)
     uncited = _REF_RE.search(body) is None
+    if not uncited:  # a report with no citations at all is flagged as a whole below
+        body = _mark_uncited_sentences(body)
+    cleaned = _renumber_and_attach_sources(body, evidence)
 
     if stripped_fraction > _LOW_CONFIDENCE_THRESHOLD:
         logger.warning(
@@ -193,9 +211,13 @@ def _split_sentences(line: str) -> list[str]:
     protected = _ABBREV_RE.sub(
         lambda m: m.group(0).replace(".", _DOT_PLACEHOLDER), line
     )
-    return [
-        p.replace(_DOT_PLACEHOLDER, ".") for p in _SENTENCE_SPLIT_RE.split(protected)
-    ]
+    pieces: list[str] = []
+    start = 0
+    for m in _SENTENCE_END_RE.finditer(protected):
+        pieces.append(protected[start : m.start("gap")])
+        start = m.end()
+    pieces.append(protected[start:])
+    return [p.replace(_DOT_PLACEHOLDER, ".") for p in pieces]
 
 
 def _strip_orphan_sentences(body: str, valid_max: int) -> tuple[str, float]:
@@ -234,6 +256,43 @@ def _strip_orphan_sentences(body: str, valid_max: int) -> tuple[str, float]:
 
     fraction = dropped_cited / total_cited if total_cited else 0.0
     return "\n".join(out_lines), fraction
+
+
+def _mark_uncited_sentences(body: str) -> str:
+    """Append `[uncited]` to each sentence that carries no citation. Headings, table rows,
+    code blocks, lead-ins ending in a colon and very short pieces are not claims, so they are
+    skipped."""
+    out_lines: list[str] = []
+    in_code = False
+    for line in body.split("\n"):
+        text = line.lstrip()
+        is_fence = text.startswith("```")
+        if is_fence:
+            in_code = not in_code
+        if is_fence or in_code or text.startswith(("#", "|")):
+            out_lines.append(line)
+            continue
+        out_lines.append(
+            " ".join(
+                f"{s} {UNCITED_MARK}" if _is_uncited_claim(s) else s
+                for s in _split_sentences(line)
+            )
+        )
+    return "\n".join(out_lines)
+
+
+def strip_uncited_marks(report_md: str) -> str:
+    """The report without its `[uncited]` marks, for scoring: the judge should see only what
+    the Writer wrote."""
+    return report_md.replace(f" {UNCITED_MARK}", "")
+
+
+def _is_uncited_claim(sentence: str) -> bool:
+    return (
+        not _REF_RE.search(sentence)
+        and not sentence.rstrip(" *_").endswith(":")
+        and len(re.findall(r"[^\W\d_]{2,}", sentence)) >= _MIN_CLAIM_WORDS
+    )
 
 
 def _renumber_and_attach_sources(body: str, evidence: list[Evidence]) -> str:

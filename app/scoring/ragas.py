@@ -37,6 +37,7 @@ def score_run(session_id: int, question: str, report_md: str, evidence: list) ->
         return
 
     try:
+        from app.agents.citation_validator import strip_uncited_marks
         from app.config import settings
 
         contexts = [ev.content for ev in evidence if ev.content]
@@ -55,7 +56,7 @@ def score_run(session_id: int, question: str, report_md: str, evidence: list) ->
 
         sample = SingleTurnSample(
             user_input=question,
-            response=report_md,
+            response=strip_uncited_marks(report_md),
             retrieved_contexts=contexts,
         )
         dataset = EvaluationDataset(samples=[sample])

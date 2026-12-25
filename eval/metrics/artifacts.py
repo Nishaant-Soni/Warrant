@@ -12,6 +12,8 @@ Failed items (`result.json{failed: true}`) are skipped — they have no answer t
 import json
 from pathlib import Path
 
+from app.agents.citation_validator import strip_uncited_marks
+
 
 def load_item_samples(run_dir: Path) -> list[dict]:
     """Return one sample per successful item in `run_dir`. Order is sorted-by-id for
@@ -40,7 +42,7 @@ def load_item_samples(run_dir: Path) -> list[dict]:
             {
                 "id": result["id"],
                 "question": result["question"],
-                "answer": report_path.read_text(),
+                "answer": strip_uncited_marks(report_path.read_text()),
                 "contexts": contexts,
                 "reference": result["reference"],
                 "target": result["target"],

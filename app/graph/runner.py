@@ -5,8 +5,8 @@ session status as each node starts (the SSE endpoint reads progress from that ro
 persists the final evidence/report on success (or records `failed` + the error on
 exception).
 
-The session row and the checkpointer's lifetime are the **caller's** responsibility (the
-API lifespan / `run_once` own them) — this never creates the session or calls `init_db`.
+The session row is the **caller's** responsibility — this never creates it. Runs are not
+resumable: an interrupted run is marked `failed` at the next startup.
 """
 
 import logging
@@ -99,7 +99,7 @@ def _persist_result(session_id, final: dict) -> None:
     evidence = final["evidence"]
     with SessionLocal() as db:
         # Guard: drop any source_chunk_id that no longer resolves to a real chunk row before
-        # inserting, so a stale reference (e.g. a checkpoint replayed after the corpus changed)
+        # inserting, so a stale reference (e.g. the document was replaced mid-run)
         # degrades to an unlinked evidence row instead of failing the whole persist on the
         # evidence_source_chunk_id_fkey FK. The row's content is still kept.
         wanted = {e.source_chunk_id for e in evidence if e.source_chunk_id is not None}
@@ -166,25 +166,22 @@ def _schedule_scoring(
     task.add_done_callback(_scoring_tasks.discard)
 
 
-async def run_research(
-    session_id, question, checkpointer, user_id: int | None = None
-) -> dict | None:
+async def run_research(session_id, question, user_id: int | None = None) -> dict | None:
     """Run the graph for an already-created session. Returns the final state, or `None` on
     failure — the failure is recorded on the session row (status `failed` + error), not
     raised, because this runs as a fire-and-forget task."""
-    graph = build_graph(checkpointer=checkpointer)
-    config = {"configurable": {"thread_id": str(session_id)}}
+    graph = build_graph()
     try:
         async for ev in graph.astream_events(
             build_initial_state(str(session_id), question, user_id=user_id),
-            config,
             version="v2",
         ):
             if ev["event"] == "on_chain_start":
                 status = _NODE_STATUS.get(ev.get("name"))
                 if status:
                     _update_session(session_id, status=status)
-        final = (await graph.aget_state(config)).values
+            elif ev["event"] == "on_chain_end" and not ev["parent_ids"]:
+                final = ev["data"]["output"]  # the graph itself finished: full state
         try:
             _persist_result(session_id, final)
         except Exception as persist_exc:

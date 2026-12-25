@@ -1,7 +1,7 @@
 """Eval graph runner (plan 4.5 Run stage, A2).
 
-Runs the research graph in-process for one golden item — **no DB session row, no
-checkpointer, no HTTP** (plan decision under 4.5: eval artifacts live on disk; running
+Runs the research graph in-process for one golden item — **no DB session row,
+no HTTP** (plan decision under 4.5: eval artifacts live on disk; running
 through `POST /research` would add polling latency for no benefit). Per-question
 artifacts land under `eval/runs/<run-id>/<item.id>/` for the Score stage (B1/B2/B3) to
 consume.
@@ -32,7 +32,7 @@ async def run_one_question(
 
     `max_iterations` overrides `settings.max_iterations` for this run only — set to `0`
     to disable the critic loop-back for the C2 A/B."""
-    graph = build_graph()  # no checkpointer: eval is one-shot, no resume needed
+    graph = build_graph()
     # Eval corpus is ingested with user_id=NULL, so retrieval must explicitly opt into the
     # cross-user (unscoped) path — the fail-closed default in rag_retrieve would otherwise raise.
     initial = build_initial_state(

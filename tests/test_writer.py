@@ -6,6 +6,7 @@ import pytest
 
 from app.agents import writer
 from app.agents.citation_validator import validate_citations
+from app.graph.state import Critique
 from app.models.evidence import Evidence
 
 
@@ -50,12 +51,57 @@ def test_writer_prompt_presents_indexed_evidence():
 
 def test_writer_node_sets_report_md(monkeypatch):
     monkeypatch.setattr(
-        writer, "write_report", lambda q, ev, draft: "## Conclusion\ndone [ev:0]"
+        writer,
+        "write_report",
+        lambda q, ev, draft, critique: "## Conclusion\ndone [ev:0]",
     )
     out = writer.writer_node(
         {"question": "Q", "evidence": _evidence(), "draft_findings": ""}  # type: ignore[arg-type]
     )
     assert out == {"report_md": "## Conclusion\ndone [ev:0]"}
+
+
+def _user_message(critique):
+    provider = _RecordingProvider("x [ev:0].")
+    writer.write_report("Q?", _evidence(), critique=critique, provider=provider)
+    return next(m for m in provider.messages if m["role"] == "user")["content"]
+
+
+def test_writer_prompt_includes_fenced_critic_findings():
+    msg = _user_message(
+        Critique(
+            groundedness=0.5,
+            gaps=["no battery data"],
+            contradictions=["A says 5ms, B says 50ms"],
+            needs_more_research=False,
+        )
+    )
+    # The Critic reads raw web text, so its notes are fenced like evidence is.
+    fence = "<<<UNTRUSTED_DATA>>>"
+    notes = msg[msg.index("Reviewer notes") :].split(fence)[1]
+    assert "Possible gap: no battery data" in notes
+    assert "Conflicting evidence: A says 5ms, B says 50ms" in notes
+
+
+def test_writer_prompt_has_no_review_section_without_findings():
+    empty = Critique(groundedness=0.9, gaps=[], needs_more_research=False)
+    assert "Reviewer notes" not in _user_message(None)
+    assert "Reviewer notes" not in _user_message(empty)
+
+
+def test_writer_node_passes_the_critique_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(writer, "write_report", lambda *args: seen.append(args) or "r")
+    critique = Critique(groundedness=0.5, gaps=["g"], needs_more_research=False)
+    writer.writer_node(
+        {  # type: ignore[arg-type]
+            "question": "Q",
+            "evidence": [],
+            "draft_findings": "",
+            "critique": critique,
+        }
+    )
+    assert seen[0][3] is critique
 
 
 def test_writer_to_validator_integration_produces_display_numbers_and_sources():
