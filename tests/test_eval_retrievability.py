@@ -14,6 +14,7 @@ from eval.retrievability import check_corpus_retrievability
 def _item(facts: list[str], source_docs: list[str], item_id: str = "c") -> GoldenItem:
     return GoldenItem(
         id=item_id,
+        domain="ai",
         question="q?",
         target="corpus",
         key_facts=facts,
@@ -116,6 +117,7 @@ def test_skips_non_corpus_items(tmp_path: Path):
     corpus = _make_corpus(tmp_path, {})
     web_item = GoldenItem(
         id="w",
+        domain="ai",
         question="q?",
         target="web",
         key_facts=["a."],

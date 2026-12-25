@@ -58,6 +58,16 @@ floor of roughly ±1–2pp. The 5.5% → 4.1% delta is at the edge of significan
 inside it. The direction of the result and the cost shape are robust; the magnitude
 would tighten with a larger / harder eval set.
 
+**Cost correction (2026-12-25).** All dollar figures in the June reports used $0.25 / $2.00 per 1M
+input / output tokens. The published price is $0.75 / $4.50, so real costs were roughly 2–3x higher.
+Every arm used the same price, so which arm was cheaper is unaffected.
+
+**Loop-back counts.** The "3 of 16" figure was inferred from evidence counts; the runs did not record
+whether the loop fired. Runs from 2026-12-25 on record it directly.
+
+**Superseded (2026-12-25).** A 50-question rerun found no measurable effect of the loop on
+hallucination, see `critic_on_vs_off_50.md`. Read the hallucination differences above as noise.
+
 ## Files referenced
 
 - Per-arm reports: `eval/results/golden_dataset_eval.md` (original), `eval/results/20260608T145138Z.md` (OFF), `eval/results/20260608T152024Z.md` (tightened).

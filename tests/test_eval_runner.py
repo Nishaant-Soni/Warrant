@@ -13,6 +13,7 @@ from eval.runner import persist_artifacts, persist_error
 def _item() -> GoldenItem:
     return GoldenItem(
         id="x",
+        domain="ai",
         question="q?",
         target="web",
         key_facts=["one.", "two."],
@@ -27,6 +28,7 @@ def _final(evidence: list[Evidence]) -> dict:
         "citations_valid": True,
         "low_confidence": False,
         "stripped_fraction": 0.0,
+        "iteration": 2,
     }
 
 
@@ -53,6 +55,7 @@ def test_persist_artifacts_writes_report_evidence_result(tmp_path: Path):
     assert result["citations_valid"] is True
     assert result["latency_seconds"] == pytest.approx(1.23)
     assert result["evidence_count"] == 2
+    assert result["critic_loop_fired"] is True  # a second research pass ran
 
 
 def test_persist_error_writes_error_and_minimal_result(tmp_path: Path):

@@ -88,6 +88,8 @@ def persist_artifacts(item_dir: Path, item: GoldenItem, run_result: dict) -> Non
                 "stripped_fraction": final["stripped_fraction"],
                 "latency_seconds": run_result["latency_seconds"],
                 "evidence_count": len(evidence),
+                # Each Researcher pass bumps `iteration`, so >1 means the critic sent it back.
+                "critic_loop_fired": final["iteration"] > 1,
             },
             indent=2,
         )

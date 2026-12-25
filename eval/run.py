@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.observability import configure_langsmith
+from eval.database import use_eval_database
 from eval.dataset import load_golden
 from eval.ingest_corpus import ingest_seed_corpus
 from eval.retrievability import check_corpus_retrievability
@@ -62,9 +63,8 @@ async def _main(args: argparse.Namespace) -> int:
     )
     configure_langsmith()
 
-    # Schema bootstrap: eval doesn't own it. Run the API (lifespan applies the schema) or
-    # `python -m scripts.run_once` once on a fresh DB volume before invoking the eval CLI.
-    # A missing schema surfaces as a SQL error on the first ingest/retrieval call.
+    database = use_eval_database()
+    logger.info("database: %s", database)
 
     items = load_golden()
     if args.limit > 0:
@@ -104,6 +104,7 @@ async def _main(args: argparse.Namespace) -> int:
                         "latency_seconds": result["latency_seconds"],
                         "evidence_count": len(result["final"]["evidence"]),
                         "citations_valid": result["final"]["citations_valid"],
+                        "critic_loop_fired": result["final"]["iteration"] > 1,
                     }
                 )
             except Exception as exc:  # one bad item doesn't kill the run
@@ -134,6 +135,7 @@ async def _main(args: argparse.Namespace) -> int:
                 "only_retrievability": args.only_retrievability,
                 "max_iterations": args.max_iterations,  # None = use settings default
                 "item_count": len(items),
+                "database": database,
                 "ingest": ingest_summary,
             },
             indent=2,

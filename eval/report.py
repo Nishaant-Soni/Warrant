@@ -67,6 +67,10 @@ def render_report(run_dir: Path) -> str:
     lines.append(f"- **Items scored:** {scores['item_count']}")
     if meta.get("limit"):
         lines.append(f"- **Limit:** {meta['limit']} (smoke run)")
+    fired = scores.get("critic_loop_fired")
+    if fired is not None:
+        names = ": " + ", ".join(f"`{i}`" for i in fired) if fired else ""
+        lines.append(f"- **Critic loop fired:** {len(fired)} items{names}")
     if retrievability is not None:
         lines.append(
             f"- **Corpus retrievability:** {'PASSED' if retrievability.get('all_passed') else 'FAILED'}"

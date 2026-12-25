@@ -24,6 +24,7 @@ from eval.metrics.artifacts import load_item_samples
 from eval.metrics.deterministic import (
     aggregate,
     citation_accuracy_per_item,
+    critic_loop_fired,
     latency_per_item,
 )
 
@@ -96,6 +97,7 @@ def score_run(run_dir: Path, skip_ragas: bool = False) -> dict:
     scores = {
         "run_id": run_dir.name,
         "item_count": len(results),
+        "critic_loop_fired": critic_loop_fired(results),
         "metrics": metrics,
     }
     (run_dir / "scores.json").write_text(json.dumps(scores, indent=2))
@@ -123,6 +125,9 @@ def main() -> None:
         raise SystemExit(f"run dir not found: {run_dir}")
     logger.info("scoring %s (skip_ragas=%s)", run_dir, args.skip_ragas)
     scores = score_run(run_dir, skip_ragas=args.skip_ragas)
+    fired = scores["critic_loop_fired"]
+    if fired is not None:
+        logger.info("critic loop fired on %d items: %s", len(fired), fired)
     for name, block in scores["metrics"].items():
         # Each block is either {aggregate, per_item} (citation_accuracy, hallucination_rate)
         # or {metric_name: {aggregate, per_item}} (the ragas block).

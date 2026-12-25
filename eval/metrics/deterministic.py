@@ -33,6 +33,15 @@ def latency_per_item(result_json: dict) -> float | None:
     return float(result_json["latency_seconds"])
 
 
+def critic_loop_fired(results: dict[str, dict]) -> list[str] | None:
+    """Ids of the items where the critic sent the run back for another research pass.
+    `None` for runs recorded before this was tracked: unknown, not "never fired"."""
+    scored = {k: r for k, r in results.items() if not r.get("failed")}
+    if any("critic_loop_fired" not in r for r in scored.values()):
+        return None
+    return [k for k, r in scored.items() if r["critic_loop_fired"]]
+
+
 def aggregate(per_item: dict[str, float | None]) -> dict:
     """Standard `{n_scored, n_failed, mean, min, max}` aggregate. Failed items (None) are
     counted separately so the headline is "X over N scored, M failed" rather than a number

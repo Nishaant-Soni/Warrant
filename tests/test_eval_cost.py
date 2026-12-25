@@ -69,7 +69,11 @@ def test_cost_computation_via_stub_client(monkeypatch):
     monkeypatch.setitem(
         cost_mod._PRICES,
         "gpt-5.4-mini",
-        ModelPrice(prompt_per_million=1.0, completion_per_million=2.0),
+        ModelPrice(
+            prompt_per_million=1.0,
+            cached_prompt_per_million=0.1,
+            completion_per_million=2.0,
+        ),
     )
 
     class _Root:
@@ -80,6 +84,7 @@ def test_cost_computation_via_stub_client(monkeypatch):
     class _LLMChild:
         run_type = "llm"
         prompt_tokens = 1000
+        prompt_token_details = {"cache_read": 400}
         completion_tokens = 500
 
     class _Client:
@@ -95,6 +100,6 @@ def test_cost_computation_via_stub_client(monkeypatch):
 
     out = cost_mod.fetch_cost_per_item("run-x", ["a"])
 
-    # 2 calls × (1000 * $1/M + 500 * $2/M) = 2 × (0.001 + 0.001) = 0.004
+    # 2 calls × (600 * $1/M + 400 cached * $0.1/M + 500 * $2/M) = 2 × 0.00164
     assert out is not None
-    assert out["a"] == pytest.approx(0.004)
+    assert out["a"] == pytest.approx(0.00328)
