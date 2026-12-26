@@ -13,6 +13,7 @@ trigger to loop back. The named `gaps` feed straight into the Researcher's next 
 import json
 import logging
 
+from app.agents.untrusted import GUARD, wrap_untrusted
 from app.graph.state import Critique, ResearchState
 from app.llm.provider import LLMProvider, get_default_provider
 from app.models.evidence import Evidence
@@ -55,7 +56,8 @@ _SYSTEM_PROMPT = (
     'Respond with a JSON object of exactly this shape and nothing else: {"groundedness": '
     '<number 0..1>, "needs_more_research": <boolean>, "gaps": ["..."], "contradictions": '
     '["..."]}. Make `gaps` name the specific sub-questions or angles still needing evidence '
-    "(they directly focus the next research pass)."
+    "(they directly focus the next research pass).\n"
+    f"{GUARD}"
 )
 
 
@@ -63,9 +65,11 @@ def _build_user(
     question: str, plan: list[str], draft_findings: str, evidence: list[Evidence]
 ) -> str:
     subqs = "\n".join(f"- {q}" for q in plan) or "(none)"
+    # Evidence is raw web/document text, and the draft was written from it. Fence both: this
+    # verdict decides whether to loop back, so a page must not be able to dictate it.
     ev_lines = (
         "\n".join(
-            f"[{i}] ({ev.retriever}) {ev.content}"
+            wrap_untrusted(f"[{i}] ({ev.retriever}) {ev.content}")
             for i, ev in enumerate(evidence, start=1)
         )
         or "(no evidence gathered)"
@@ -74,7 +78,7 @@ def _build_user(
         f"Research question: {question}\n\n"
         f"Planned sub-questions:\n{subqs}\n\n"
         f"Evidence gathered:\n{ev_lines}\n\n"
-        f"Draft findings:\n{draft_findings or '(empty)'}"
+        f"Draft findings:\n{wrap_untrusted(draft_findings or '(empty)')}"
     )
 
 
