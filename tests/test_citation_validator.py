@@ -339,3 +339,126 @@ def test_uncited_sentence_with_closing_marks_is_marked(claim):
     report = f"{claim} The next one does [ev:0]."
     cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
     assert f"{claim} [uncited] The next one does [1]." in cleaned
+
+
+def test_sentence_wrapped_over_two_lines_is_not_marked_uncited():
+    report = (
+        "Heat pumps cut running costs in mild\n"
+        "climates by about a third [ev:0]. They need power."
+    )
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(
+        "Heat pumps cut running costs in mild climates by about a third [1]. "
+        "They need power.\n"
+    )
+    assert "[uncited]" not in cleaned
+
+
+def test_wrapped_orphan_sentence_is_dropped_whole():
+    report = "Good claim here [ev:0]. A bad claim that runs\nover two lines [ev:7]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert "over two lines" not in cleaned
+    assert "runs" not in cleaned
+
+
+def test_hard_break_keeps_its_line_break():
+    report = "First cited line of text [ev:0].  \nSecond cited line of text [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(
+        "First cited line of text [1].  \nSecond cited line of text [1].\n"
+    )
+
+
+def test_wrapped_list_item_is_joined_but_items_stay_separate():
+    report = (
+        "- The first item is wrapped\n"
+        "  onto a second line [ev:0].\n"
+        "- The second item stands alone [ev:0].\n"
+        "1) A numbered item that is cited [ev:0]."
+    )
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(
+        "- The first item is wrapped onto a second line [1].\n"
+        "- The second item stands alone [1].\n"
+        "1) A numbered item that is cited [1].\n"
+    )
+    assert "[uncited]" not in cleaned
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["**Running costs in cold climates**", "__Running costs in cold climates__"],
+)
+def test_bold_label_above_prose_stays_separate_and_unmarked(label):
+    report = f"{label}\nHeat pumps cost less to run each year [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(f"{label}\nHeat pumps cost less to run each year [1].")
+    assert "[uncited]" not in cleaned
+
+
+def test_bold_label_with_a_full_stop_inside_is_still_a_label():
+    report = "**Cost vs. efficiency of the options**\nHeat pumps win [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert "[uncited]" not in cleaned
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "**This whole bolded sentence has no source.**",
+        "**Heat pumps** and **gas boilers** both have no source here",
+    ],
+)
+def test_bold_sentences_and_several_bold_spans_are_still_checked(line):
+    report = f"{line}\n\nA cited claim in the next paragraph [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert f"{line} [uncited]\n" in cleaned
+
+
+def test_joining_stops_at_block_lines():
+    report = (
+        "A cited paragraph line here [ev:0].\n"
+        "> A quoted line that is cited [ev:0].\n"
+        "---\n"
+        "| a | b |\n"
+        "```\ncode line one\ncode line two\n```\n"
+        "    x = 1\n"
+        "    y = 2\n"
+        "## Heading\n"
+        "Last cited line [ev:0]."
+    )
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(
+        "A cited paragraph line here [1].\n"
+        "> A quoted line that is cited [1].\n"
+        "---\n"
+        "| a | b |\n"
+        "```\ncode line one\ncode line two\n```\n"
+        "    x = 1\n"
+        "    y = 2\n"
+        "## Heading\n"
+        "Last cited line [1].\n"
+    )
+
+
+def test_sentence_wrapped_inside_a_blockquote_is_joined():
+    report = (
+        "> Heat pumps cut running costs in mild\n"
+        "> climates by about a third [ev:0].\n"
+        ">> A nested quote line that is cited [ev:0].\n"
+        "> ```\n"
+        "> x = 1\n"
+        "> y = 2\n"
+        "> ```\n"
+        "Plain text after the quote is cited [ev:0]."
+    )
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert cleaned.startswith(
+        "> Heat pumps cut running costs in mild climates by about a third [1].\n"
+        ">> A nested quote line that is cited [1].\n"
+        "> ```\n"
+        "> x = 1\n"
+        "> y = 2\n"
+        "> ```\n"
+        "Plain text after the quote is cited [1].\n"
+    )

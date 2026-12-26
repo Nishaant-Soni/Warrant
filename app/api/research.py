@@ -2,14 +2,15 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.ratelimit import RESEARCH_LIMIT, limiter
@@ -21,6 +22,7 @@ from app.db.session import SessionLocal, get_db
 from app.graph.runner import _GENERIC_RUN_ERROR, run_research
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # asyncio only keeps weak references to tasks, so a fire-and-forget task can be garbage
 # collected mid-run. Hold a strong ref until it finishes (the documented pattern).
@@ -28,6 +30,42 @@ _background_tasks: set[asyncio.Task] = set()
 
 # Sessions whose run is going right now, in this process (the API is single-process).
 _active_runs: set[int] = set()
+
+
+def _settle_dead_runs(
+    sessions: Sequence[ResearchSession], active: frozenset[int]
+) -> set[int]:
+    """Ids of the runs that ended without saving a final status (the database was down when
+    they ended): not finished and no longer going. Callers report these as failed. Saving
+    that is best-effort; until it works, the next read finds them again.
+
+    `active` must be copied *before* `sessions` are read: a run saves its final status before
+    it stops being active, so a run that has just finished is never taken for a dead one."""
+    dead = {
+        s.id
+        for s in sessions
+        if s.id not in active and s.status not in TERMINAL_STATUSES
+    }
+    if dead:
+        try:
+            with SessionLocal() as db:
+                db.execute(
+                    update(ResearchSession)
+                    .where(
+                        ResearchSession.id.in_(dead),
+                        ~ResearchSession.status.in_(TERMINAL_STATUSES),
+                    )
+                    .values(
+                        status="failed",
+                        error=_GENERIC_RUN_ERROR,
+                        completed_at=datetime.now(timezone.utc),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                db.commit()
+        except Exception:
+            logger.exception("could not mark dead runs %s as failed", sorted(dead))
+    return dead
 
 
 # A research question is a sentence or two; cap it to bound token cost and reject
@@ -55,10 +93,17 @@ async def start_research(
             question=body.question, status="planning", user_id=current_user.id
         )
         db.add(session)
-        db.commit()
+        db.flush()  # assigns the id
         session_id = session.id
+        # Active before the row is visible to other requests, so none of them can see a
+        # run that is not finished and not active, and report it as dead.
+        _active_runs.add(session_id)
+        try:
+            db.commit()
+        except Exception:
+            _active_runs.discard(session_id)
+            raise
 
-    _active_runs.add(session_id)
     task = asyncio.create_task(
         run_research(
             session_id,
@@ -96,6 +141,7 @@ def list_research(
     current_user: User = Depends(get_current_user),
 ) -> list[ResearchSummaryOut]:
     """Recent runs for the current user, newest first."""
+    active = frozenset(_active_runs)  # before the rows: see `_settle_dead_runs`
     sessions = (
         db.execute(
             select(ResearchSession)
@@ -106,11 +152,12 @@ def list_research(
         .scalars()
         .all()
     )
+    dead = _settle_dead_runs(sessions, active)
     return [
         ResearchSummaryOut(
             session_id=s.id,
             question=s.question,
-            status=s.status,
+            status="failed" if s.id in dead else s.status,
             low_confidence=s.low_confidence,
             created_at=s.created_at,
             completed_at=s.completed_at,
@@ -161,9 +208,17 @@ def get_research(
     current_user: User = Depends(get_current_user),
 ) -> ResearchStatusOut:
     """Poll a run's status; once `done`, also return the report + citation validity (3.3)."""
+    active = frozenset(_active_runs)  # before the row: see `_settle_dead_runs`
     session = db.get(ResearchSession, session_id)
     if session is None or session.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="session not found")
+    if _settle_dead_runs([session], active):
+        return ResearchStatusOut(
+            session_id=session.id,
+            status="failed",
+            low_confidence=session.low_confidence,
+            error=_GENERIC_RUN_ERROR,
+        )
 
     report = None
     if session.status == "done":
@@ -245,13 +300,12 @@ def _read_progress(session_id: int) -> dict | None:
 
     A run that ended without saving a final status (the database was down) is reported as
     failed, so nobody watches it forever."""
-    # Checked before the row is read: a run saves its final status before it stops being active.
-    active = session_id in _active_runs
+    active = frozenset(_active_runs)  # before the row: see `_settle_dead_runs`
     with SessionLocal() as db:
         session = db.get(ResearchSession, session_id)
         if session is None:
             return None
-        if not active and session.status not in TERMINAL_STATUSES:
+        if _settle_dead_runs([session], active):
             return {"status": "failed", "error": _GENERIC_RUN_ERROR}
         progress = {"status": session.status}
         if session.error:
