@@ -46,7 +46,7 @@ let stream: FakeStream;
 
 async function renderDoneRun() {
   await act(async () => {
-    root.render(<ResearchPanel sessionId={1} />);
+    root.render(<ResearchPanel sessionId={1} question="What is it?" />);
   });
   await act(async () => {
     stream.onmessage?.({ data: JSON.stringify({ status: "done" }) });
@@ -139,6 +139,23 @@ describe("ResearchPanel live metrics", () => {
     root = createRoot(container); // keep afterEach's unmount valid
     await advancePoll();
     expect(api.getResearch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ResearchPanel header", () => {
+  it("shows the question as the page title", async () => {
+    api.getResearch.mockResolvedValue(detail({ ...SCORED, metrics_pending: false }));
+    await renderDoneRun();
+    expect(container.querySelector("h1")?.textContent).toBe("What is it?");
+  });
+
+  it("warns when the citation check failed", async () => {
+    api.getResearch.mockResolvedValue(
+      detail({ ...SCORED, metrics_pending: false, citations_valid: false }),
+    );
+    await renderDoneRun();
+    expect(container.textContent).toContain("Citation problems found");
+    expect(container.textContent).not.toContain("Citations valid");
   });
 });
 

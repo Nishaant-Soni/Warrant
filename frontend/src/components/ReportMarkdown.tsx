@@ -49,7 +49,7 @@ function transformCitations(
           <span
             key={i}
             title="This sentence has no citation of its own"
-            className="mx-0.5 inline-flex rounded-full border border-amber-300/20 bg-amber-400/10 px-2 py-0.5 font-mono text-[11px] text-amber-100"
+            className="mx-0.5 border-b border-dashed border-warning font-sans text-[0.8em] text-warning"
           >
             uncited
           </span>
@@ -62,8 +62,9 @@ function transformCitations(
         <button
           key={i}
           type="button"
+          title={`Show source ${n}`}
           onClick={() => onClick(n)}
-          className="mx-0.5 inline-flex rounded-full border border-cyan-300/20 bg-cyan-400/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-cyan-100 transition hover:border-cyan-300/30 hover:bg-cyan-400/20"
+          className="rounded-sm font-sans text-[0.8em] font-semibold text-accent hover:bg-accent-soft hover:underline"
         >
           {part}
         </button>
@@ -78,69 +79,61 @@ interface Props {
 }
 
 export function ReportMarkdown({ reportMd, onCiteClick }: Props) {
+  const cite = (children: React.ReactNode) => transformCitations(children, onCiteClick);
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
         h1: ({ children }) => (
-          <h1 className="headline-serif mb-5 text-4xl leading-tight text-white">
-            {children}
-          </h1>
+          <h1 className="font-sans text-2xl font-semibold leading-tight">{children}</h1>
         ),
         h2: ({ children }) => (
-          <h2 className="mt-8 border-t border-white/8 pt-6 text-xl font-semibold text-white">
+          <h2 className="pt-4 font-sans text-[1.375rem] font-semibold leading-snug first:pt-0">
             {children}
           </h2>
         ),
         h3: ({ children }) => (
-          <h3 className="mt-6 text-base font-semibold text-slate-100">{children}</h3>
+          <h3 className="pt-2 font-sans text-[1.1875rem] font-semibold leading-snug">{children}</h3>
         ),
-        p: ({ children }) => (
-          <p className="leading-8 text-slate-300">
-            {transformCitations(children, onCiteClick)}
-          </p>
+        p: ({ children }) => <p>{cite(children)}</p>,
+        li: ({ children }) => <li>{cite(children)}</li>,
+        strong: ({ children }) => <strong className="font-semibold">{cite(children)}</strong>,
+        em: ({ children }) => <em>{cite(children)}</em>,
+        ul: ({ children }) => <ul className="list-disc space-y-2 pl-6">{children}</ul>,
+        ol: ({ start, children }) => (
+          <ol start={start} className="list-decimal space-y-2 pl-6">
+            {children}
+          </ol>
         ),
-        li: ({ children }) => (
-          <li className="ml-5 list-disc leading-8 text-slate-300">
-            {transformCitations(children, onCiteClick)}
-          </li>
-        ),
-        ul: ({ children }) => <ul className="space-y-2">{children}</ul>,
-        ol: ({ children }) => <ol className="list-decimal space-y-2 pl-5">{children}</ol>,
         a: ({ href, children }) => (
           <a
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="text-cyan-200 underline decoration-cyan-300/40 underline-offset-4 transition hover:text-cyan-100"
+            className="text-accent underline underline-offset-2 hover:no-underline"
           >
             {children}
           </a>
         ),
         blockquote: ({ children }) => (
-          <blockquote className="rounded-r-2xl border-l-2 border-cyan-300/35 bg-cyan-400/5 px-4 py-3 italic text-slate-300">
-            {children}
-          </blockquote>
+          <blockquote className="border-l-2 border-control pl-4 text-muted">{children}</blockquote>
         ),
         code: ({ children }) => (
-          <code className="rounded-lg bg-white/8 px-1.5 py-1 font-mono text-xs text-cyan-100">
-            {children}
-          </code>
+          <code className="rounded bg-hover px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
+        ),
+        pre: ({ children }) => (
+          <pre className="overflow-x-auto rounded-md bg-hover p-3">{children}</pre>
         ),
         table: ({ children }) => (
-          <div className="overflow-x-auto rounded-2xl border border-white/8">
-            <table className="w-full border-collapse text-sm">{children}</table>
+          <div className="overflow-x-auto rounded-md border font-sans text-sm [&_tbody_tr:last-child_td]:border-b-0">
+            <table className="w-full border-collapse">{children}</table>
           </div>
         ),
         th: ({ children }) => (
-          <th className="border-b border-white/8 bg-white/[0.04] px-4 py-3 text-left font-medium text-slate-100">
-            {children}
-          </th>
+          <th className="border-b bg-hover px-3 py-2 text-left font-semibold">{cite(children)}</th>
         ),
-        td: ({ children }) => (
-          <td className="border-b border-white/5 px-4 py-3 text-slate-300">{children}</td>
-        ),
-        hr: () => <hr className="border-white/10" />,
+        td: ({ children }) => <td className="border-b px-3 py-2 align-top">{cite(children)}</td>,
+        hr: () => <hr />,
       }}
     >
       {formatSourcesBlock(reportMd)}

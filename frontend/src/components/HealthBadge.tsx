@@ -1,42 +1,24 @@
 import { useEffect, useState } from "react";
 import { fetchHealth } from "../lib/api";
+import { WarningIcon } from "./Icons";
 
-type HealthState = "checking" | "ok" | "down";
-
+// Shown only when the API is unreachable; a healthy server needs no status.
 export function HealthBadge() {
-  const [state, setState] = useState<HealthState>("checking");
+  const [down, setDown] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetchHealth()
-      .then(() => active && setState("ok"))
-      .catch(() => active && setState("down"));
+    fetchHealth().catch(() => active && setDown(true));
     return () => {
       active = false;
     };
   }, []);
 
-  const styles =
-    state === "ok"
-      ? "bg-emerald-400/12 text-emerald-200 ring-emerald-400/20"
-      : state === "down"
-        ? "bg-rose-400/12 text-rose-200 ring-rose-400/20"
-        : "bg-slate-400/10 text-slate-300 ring-white/10";
-
-  const dot =
-    state === "ok"
-      ? "animate-pulse bg-emerald-300"
-      : state === "down"
-        ? "bg-rose-300"
-        : "bg-slate-400";
-
-  const label =
-    state === "ok" ? "API connected" : state === "down" ? "API unreachable" : "Checking API";
-
+  if (!down) return null;
   return (
-    <span className={`status-pill ring-1 ${styles}`}>
-      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-      {label}
+    <span role="alert" className="status-pill text-danger">
+      <WarningIcon />
+      Can&apos;t reach the server
     </span>
   );
 }

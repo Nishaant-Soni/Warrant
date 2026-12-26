@@ -153,7 +153,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 50-question golden dataset (half web, half document corpus; two-thirds outside AI), self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
 | **Critic tuning** | ✅ | Tightened gate avoids the original's ~2× cost; no measurable effect on hallucination (n=50) |
-| **React UI** | ✅ | SSE-driven progress timeline, Markdown report, evidence inspector with citation-click-to-scroll, document list with delete, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
+| **React UI** | ✅ | Light and dark themes (follows the system setting), SSE-driven progress steps, Markdown report under the question it answers, a warning when the citation check fails, evidence inspector with citation-click-to-scroll, document list with delete, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
 | **Authentication** | ✅ | JWT httpOnly cookies (access + refresh); rotation backed by `refresh_tokens` table; per-user data isolation (sessions, documents, fail-closed RAG scoping); React login/signup UI with transparent auto-refresh |
 
 ---

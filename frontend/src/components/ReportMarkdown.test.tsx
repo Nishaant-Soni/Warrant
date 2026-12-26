@@ -58,3 +58,19 @@ describe("ReportMarkdown uncited marks", () => {
     expect(buttons.map((b) => b.textContent)).toEqual(["[1]", "[2]"]);
   });
 });
+
+describe("ReportMarkdown formatting", () => {
+  it("makes citations clickable in tables and bold text", () => {
+    render("**Bold [1]**\n\n| a | b |\n|---|---|\n| x [2] | y [uncited] |\n");
+    const buttons = Array.from(container.querySelectorAll("button"));
+    expect(buttons.map((b) => b.textContent)).toEqual(["[1]", "[2]"]);
+    expect(container.textContent).not.toContain("[uncited]");
+  });
+
+  it("numbers ordered lists, keeping the starting number", () => {
+    render("3. third\n4. fourth");
+    expect(container.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(container.querySelector("ol")?.className).toContain("list-decimal");
+    expect(container.querySelector("li")?.className ?? "").not.toContain("list-disc");
+  });
+});
