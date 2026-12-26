@@ -67,10 +67,11 @@ def _build_user(
     subqs = "\n".join(f"- {q}" for q in plan) or "(none)"
     # Evidence is raw web/document text, and the draft was written from it. Fence both: this
     # verdict decides whether to loop back, so a page must not be able to dictate it.
+    # Same `[ev:i]` labels as the Writer sees, because it reads this verdict.
     ev_lines = (
         "\n".join(
-            wrap_untrusted(f"[{i}] ({ev.retriever}) {ev.content}")
-            for i, ev in enumerate(evidence, start=1)
+            wrap_untrusted(f"[ev:{i}] ({ev.retriever}) {ev.content}")
+            for i, ev in enumerate(evidence)
         )
         or "(no evidence gathered)"
     )

@@ -72,8 +72,10 @@ def write_report(
 ) -> str:
     """Produce the Markdown report (with `[ev:i]` citations). `provider` injectable for tests."""
     provider = provider or get_default_provider()
+    # Fenced: the draft was written from raw retrieved text and can repeat its instructions.
     hint = (
-        f"\nDraft notes (for structure/ideas only, not authoritative):\n{draft_findings}\n"
+        "\nDraft notes (for structure/ideas only, not authoritative):\n"
+        f"{wrap_untrusted(draft_findings)}\n"
         if draft_findings
         else ""
     )

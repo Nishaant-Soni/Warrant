@@ -1,5 +1,7 @@
 import logging
 
+import pytest
+
 from app.agents.citation_validator import (
     citation_validator_node,
     render_source_line,
@@ -296,3 +298,44 @@ def test_node_writes_all_state_signals():
     assert update["citations_valid"] is False
     assert "Bad" not in update["report_md"]
     assert "[1]" in update["report_md"]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "A 2019 study by Smith et al. found that sleep improves memory [ev:0].",
+        "The shop on Main Street opens at 9 a.m. on most working days [ev:0].",
+        "The winning entry that year was No. 5 on the list [ev:0].",
+        "The whole trip takes approx. 20 minutes by train [ev:0].",
+        "The theory was first set out by J. Smith in 1990 [ev:0].",
+    ],
+)
+def test_abbreviations_do_not_split_a_cited_sentence(sentence):
+    cleaned = validate_citations(sentence, _web_evidence(1)).cleaned_report
+    assert "[uncited]" not in cleaned
+
+
+def test_sentence_ending_in_a_capital_letter_is_its_own_sentence():
+    report = (
+        "Oranges are rich in vitamin C. [ev:0] They also cure colds quickly [ev:9]."
+    )
+    cleaned = validate_citations(report, _web_evidence(3)).cleaned_report
+    assert cleaned.startswith("Oranges are rich in vitamin C. [1]\n")
+
+    report = "Oranges are very rich in vitamin C. Lemons are sour [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert "vitamin C. [uncited] Lemons" in cleaned
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "**This bold claim has no source.**",
+        "They said \u201cthis claim has no source.\u201d",
+        "(This bracketed claim has no source.)",
+    ],
+)
+def test_uncited_sentence_with_closing_marks_is_marked(claim):
+    report = f"{claim} The next one does [ev:0]."
+    cleaned = validate_citations(report, _web_evidence(1)).cleaned_report
+    assert f"{claim} [uncited] The next one does [1]." in cleaned

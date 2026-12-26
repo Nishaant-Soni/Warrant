@@ -14,13 +14,18 @@ interface SelectedRun {
 }
 
 function AppInner() {
-  const { user, loading, logout } = useAuth();
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <LoginPage />;
+  return <Workspace key={user.id} email={user.email} />;
+}
+
+// Signed-in screens. Unmounted on sign-out, so no state carries over to the next user.
+function Workspace({ email }: { email: string }) {
+  const { logout } = useAuth();
   const [selectedRun, setSelectedRun] = useState<SelectedRun | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [documentsRefreshKey, setDocumentsRefreshKey] = useState(0);
-
-  if (loading) return null;
-  if (!user) return <LoginPage />;
 
   function handleSubmitted(id: number, question: string) {
     setSelectedRun({ id, question });
@@ -34,7 +39,7 @@ function AppInner() {
           <p className="text-lg font-semibold">Warrant</p>
           <div className="flex min-w-0 items-center gap-4 text-sm">
             <HealthBadge />
-            <span className="hidden truncate text-muted sm:block">{user.email}</span>
+            <span className="hidden truncate text-muted sm:block">{email}</span>
             <button
               type="button"
               onClick={() => void logout()}

@@ -101,7 +101,7 @@ function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem
     const match = line.match(/^\[(\d+)\]\s+(.+)$/);
     if (!match) continue;
     const ref = match[2].trim();
-    // Skip items already used: two documents with the same name share a source title.
+    // Skip items already used: in older reports, documents with the same name share a title.
     const found = all.find(
       (item) =>
         !cited.includes(item) &&
@@ -377,6 +377,12 @@ export function ResearchPanel({ sessionId, question }: Props) {
               )}
               {metrics && <MetricsRow state={metrics} />}
             </>
+          )}
+
+          {isDone && !reportLoading && !reportMd && !streamError && (
+            <p className="text-sm text-muted">
+              This run finished but produced no report. Try running the question again.
+            </p>
           )}
 
           {(status === null || reportLoading) && !streamError && (

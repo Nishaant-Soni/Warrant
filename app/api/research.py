@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -17,13 +18,16 @@ from app.db.init_db import TERMINAL_STATUSES
 from app.db.models import Evidence as EvidenceRow
 from app.db.models import Report, ResearchSession, User
 from app.db.session import SessionLocal, get_db
-from app.graph.runner import run_research
+from app.graph.runner import _GENERIC_RUN_ERROR, run_research
 
 router = APIRouter()
 
 # asyncio only keeps weak references to tasks, so a fire-and-forget task can be garbage
 # collected mid-run. Hold a strong ref until it finishes (the documented pattern).
 _background_tasks: set[asyncio.Task] = set()
+
+# Sessions whose run is going right now, in this process (the API is single-process).
+_active_runs: set[int] = set()
 
 
 # A research question is a sentence or two; cap it to bound token cost and reject
@@ -54,6 +58,7 @@ async def start_research(
         db.commit()
         session_id = session.id
 
+    _active_runs.add(session_id)
     task = asyncio.create_task(
         run_research(
             session_id,
@@ -63,6 +68,7 @@ async def start_research(
     )
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
+    task.add_done_callback(lambda _task: _active_runs.discard(session_id))
     return ResearchOut(session_id=session_id)
 
 
@@ -229,13 +235,24 @@ def _sse(payload: dict) -> str:
 # skipped, which is fine: the UI marks every earlier stage as complete.
 _STREAM_POLL_SECONDS = 1.0
 
+# Own threads for those reads: the agents' LLM calls run in asyncio's default pool and can
+# occupy all of it for minutes.
+_progress_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="progress")
+
 
 def _read_progress(session_id: int) -> dict | None:
-    """The run's current status (plus its error, if failed), using a short-lived DB session."""
+    """The run's current status (plus its error, if failed), using a short-lived DB session.
+
+    A run that ended without saving a final status (the database was down) is reported as
+    failed, so nobody watches it forever."""
+    # Checked before the row is read: a run saves its final status before it stops being active.
+    active = session_id in _active_runs
     with SessionLocal() as db:
         session = db.get(ResearchSession, session_id)
         if session is None:
             return None
+        if not active and session.status not in TERMINAL_STATUSES:
+            return {"status": "failed", "error": _GENERIC_RUN_ERROR}
         progress = {"status": session.status}
         if session.error:
             progress["error"] = session.error
@@ -244,9 +261,12 @@ def _read_progress(session_id: int) -> dict | None:
 
 async def _progress_events(request: Request, session_id: int) -> AsyncIterator[str]:
     """Yield the current status, then each change, until the run ends or the client leaves."""
+    loop = asyncio.get_running_loop()
     last = None
     while not await request.is_disconnected():
-        progress = await asyncio.to_thread(_read_progress, session_id)
+        progress = await loop.run_in_executor(
+            _progress_pool, _read_progress, session_id
+        )
         if progress is None:
             return
         if progress != last:

@@ -9,6 +9,7 @@ The session row is the **caller's** responsibility — this never creates it. Ru
 resumable: an interrupted run is marked `failed` at the next startup.
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -27,6 +28,10 @@ logger = logging.getLogger(__name__)
 # goes to the logs via `logger.exception`; raw exception text is not exposed to the client,
 # since it can carry internal detail (DB errors, library internals, stack context).
 _GENERIC_RUN_ERROR = "The research run failed. Please try again."
+
+# Waits before each attempt to save the `failed` status. The run may have failed *because* the
+# database is briefly unreachable, so one immediate attempt is not enough.
+_FAILED_STATUS_DELAYS = (0, 2, 10)
 
 # Strong refs so background scoring tasks aren't GC'd mid-run.
 _scoring_tasks: set = set()
@@ -152,8 +157,6 @@ def _schedule_scoring(
     Called right after _persist_result so the run is already marked 'done' before
     scoring starts. Scoring failure never affects the run — it's caught inside score_run.
     """
-    import asyncio
-
     from app.scoring.ragas import score_run
 
     async def _run() -> None:
@@ -201,5 +204,11 @@ async def run_research(session_id, question, user_id: int | None = None) -> dict
         # Full traceback (incl. the real exception) goes to the logs; the client only ever
         # sees the generic message, so internal detail isn't leaked through status/SSE.
         logger.exception("research run %s failed", session_id)
-        _update_session(session_id, status="failed", error=_GENERIC_RUN_ERROR)
+        for delay in _FAILED_STATUS_DELAYS:
+            await asyncio.sleep(delay)
+            try:
+                _update_session(session_id, status="failed", error=_GENERIC_RUN_ERROR)
+                break
+            except Exception:
+                logger.exception("could not mark session %s as failed", session_id)
         return None

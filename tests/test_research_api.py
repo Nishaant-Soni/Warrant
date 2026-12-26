@@ -216,6 +216,7 @@ def test_open_stream_follows_the_run_without_holding_a_connection(
         db.commit()
         session_id = session.id
 
+    monkeypatch.setattr(research, "_active_runs", {session_id})
     real_read = research._read_progress
     held = []
 
@@ -447,3 +448,46 @@ def test_stream_of_finished_run_sends_status_and_ends(override_auth):
 def test_stream_missing_session_returns_404(override_auth):
     client = TestClient(app)
     assert client.get("/research/999999/stream").status_code == 404
+
+
+@requires_db
+def test_run_that_died_without_a_final_status_is_streamed_as_failed(override_auth):
+    from app.db.models import ResearchSession
+    from app.db.session import SessionLocal
+    from tests.conftest import FAKE_USER_ID
+
+    with SessionLocal() as db:
+        session = ResearchSession(
+            question="Q", status="researching", user_id=FAKE_USER_ID
+        )
+        db.add(session)
+        db.commit()
+        session_id = session.id
+
+    resp = TestClient(app).get(f"/research/{session_id}/stream")
+    assert '"status": "failed"' in resp.text
+
+
+def test_progress_reads_do_not_wait_for_the_default_thread_pool(monkeypatch):
+    # The agents' LLM calls share asyncio's default pool; a full pool must not stall progress.
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import app.api.research as research
+
+    monkeypatch.setattr(research, "_read_progress", lambda _id: {"status": "done"})
+    release = threading.Event()
+
+    async def _body():
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        blocker = loop.run_in_executor(None, release.wait)
+        try:
+            stream = research._progress_events(_FakeRequest(), 1)
+            return await asyncio.wait_for(anext(stream), timeout=2)
+        finally:
+            release.set()
+            await blocker
+
+    assert '"done"' in asyncio.run(_body())
