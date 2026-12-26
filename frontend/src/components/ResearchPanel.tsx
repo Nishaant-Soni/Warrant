@@ -7,15 +7,15 @@ import {
   type ResearchDetail,
 } from "../lib/api";
 import { refreshTokens } from "../lib/authFetch";
+import { CheckIcon, Spinner, WarningIcon } from "./Icons";
 import { ReportMarkdown } from "./ReportMarkdown";
 
 const STAGES = [
-  { key: "planning", label: "Planning", body: "Framing the investigation" },
-  { key: "researching", label: "Researching", body: "Gathering corpus and web evidence" },
-  { key: "critiquing", label: "Critiquing", body: "Testing groundedness and coverage" },
-  { key: "writing", label: "Writing", body: "Synthesizing a report draft" },
-  { key: "validating", label: "Validating", body: "Checking citations and report consistency" },
-  { key: "done", label: "Done", body: "Report ready for review" },
+  { key: "planning", label: "Planning", body: "Breaking the question into sub-questions" },
+  { key: "researching", label: "Researching", body: "Searching your documents and the web" },
+  { key: "critiquing", label: "Critiquing", body: "Checking the evidence for gaps" },
+  { key: "writing", label: "Writing", body: "Writing the report from the evidence" },
+  { key: "validating", label: "Validating", body: "Checking that citations point to real sources" },
 ];
 
 const TERMINAL = new Set(["done", "failed"]);
@@ -44,38 +44,31 @@ function formatPct(v: number | null): string {
 function MetricsRow({ state }: { state: MetricsState }) {
   if (state.kind === "pending") {
     return (
-      <p className="mt-4 flex items-center gap-2 text-xs text-slate-400">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
+      <p className="flex items-center gap-2 text-sm text-muted">
+        <Spinner />
         Scoring report quality…
       </p>
     );
   }
   if (state.kind === "unavailable") {
-    return (
-      <p className="mt-4 text-xs text-slate-500">Quality scores unavailable for this run.</p>
-    );
+    return <p className="text-sm text-muted">Quality scores unavailable for this run.</p>;
   }
-  const tiles = [
+  const scores = [
     { label: "Faithfulness", value: state.detail.faithfulness },
     { label: "Answer relevancy", value: state.detail.answer_relevancy },
     { label: "Hallucination rate", value: state.detail.hallucination_rate },
   ];
   return (
-    <div className="mt-4">
-      <div className="flex flex-wrap gap-2">
-        {tiles.map((t) => (
-          <div
-            key={t.label}
-            className="rounded-2xl border border-white/8 bg-white/[0.03] px-4 py-2"
-          >
-            <p className="text-[11px] uppercase tracking-[0.18em] text-slate-500">{t.label}</p>
-            <p className="mt-1 text-lg font-semibold text-white">{formatPct(t.value)}</p>
+    <div>
+      <dl className="flex flex-wrap gap-x-8 gap-y-2">
+        {scores.map((s) => (
+          <div key={s.label}>
+            <dt className="text-sm text-muted">{s.label}</dt>
+            <dd className="text-lg font-semibold tabular-nums">{formatPct(s.value)}</dd>
           </div>
         ))}
-      </div>
-      <p className="mt-2 text-[11px] text-slate-500">
-        Ragas LLM-judge scores, computed after the run.
-      </p>
+      </dl>
+      <p className="mt-1 text-xs text-muted">Scored by an AI judge (Ragas) after the run.</p>
     </div>
   );
 }
@@ -89,6 +82,14 @@ function missingSource(ref: string): EvidenceItem {
     source_title: ref,
     retriever: "rag",
   };
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }
 
 function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem[] {
@@ -115,63 +116,42 @@ function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem
   return cited.length > 0 ? cited : all;
 }
 
-function ProgressTimeline({ status }: { status: string }) {
+function ProgressSteps({ status }: { status: string }) {
   const currentIdx = STAGES.findIndex((stage) => stage.key === status);
 
   return (
-    <section className="panel overflow-hidden">
-      <div className="border-b border-white/10 px-6 py-5">
-        <p className="eyebrow">Live run status</p>
-        <div className="mt-2 flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <h2 className="text-2xl font-semibold text-white">Investigation in progress</h2>
-            <p className="mt-2 text-sm leading-7 text-slate-400">
-              The graph updates every stage as it plans, retrieves, critiques, writes, and
-              validates the final report.
-            </p>
-          </div>
-          <div className="rounded-full border border-cyan-300/20 bg-cyan-400/10 px-4 py-2 text-xs font-medium text-cyan-100">
-            Current phase: {status}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-3 px-4 py-4 md:grid-cols-2 xl:grid-cols-6">
+    <div className="border-t px-5 py-4 sm:px-6">
+      <ol className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
         {STAGES.map((stage, i) => {
           const done = i < currentIdx;
           const active = i === currentIdx;
           return (
-            <div
+            <li
               key={stage.key}
-              className={`rounded-[24px] border p-4 transition duration-200 ${
-                active
-                  ? "border-cyan-300/30 bg-cyan-400/10 shadow-[0_18px_36px_rgba(6,182,212,0.1)]"
-                  : done
-                    ? "border-emerald-300/20 bg-emerald-400/10"
-                    : "border-white/8 bg-white/[0.03]"
+              aria-current={active ? "step" : undefined}
+              className={`flex items-center gap-1.5 ${
+                active ? "font-semibold text-accent" : done ? "text-ink" : "text-muted"
               }`}
             >
-              <div className="flex items-start justify-between gap-3">
-                <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-2xl text-sm font-semibold ${
-                    active
-                      ? "bg-cyan-300/20 text-cyan-100"
-                      : done
-                        ? "bg-emerald-300/20 text-emerald-100"
-                        : "bg-white/8 text-slate-400"
-                  }`}
-                >
-                  {done ? "✓" : i + 1}
-                </div>
-                {active && <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-cyan-300" />}
-              </div>
-              <p className="mt-4 text-sm font-semibold text-white">{stage.label}</p>
-              <p className="mt-2 text-xs leading-6 text-slate-400">{stage.body}</p>
-            </div>
+              {done ? (
+                <span className="text-success">
+                  <CheckIcon />
+                </span>
+              ) : active ? (
+                <Spinner />
+              ) : (
+                <span className="w-4 text-center tabular-nums">{i + 1}</span>
+              )}
+              {stage.label}
+              {done && <span className="sr-only">(done)</span>}
+            </li>
           );
         })}
-      </div>
-    </section>
+      </ol>
+      <p aria-live="polite" className="mt-2 text-sm text-muted">
+        {STAGES[currentIdx]?.body}
+      </p>
+    </div>
   );
 }
 
@@ -183,24 +163,15 @@ interface EvidencePanelProps {
 
 function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
   return (
-    <aside className="panel h-full overflow-hidden">
-      <div className="border-b border-white/10 px-5 py-5">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-          Evidence
-        </h2>
-        <p className="mt-1 text-[11px] text-slate-500">
-          Click a citation in the report to highlight it here.
-        </p>
+    <aside className="panel flex flex-col overflow-hidden xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)]">
+      <div className="border-b px-4 py-3">
+        <h2 className="font-semibold">Evidence</h2>
+        <p className="text-sm text-muted">Click a citation to find its source here.</p>
       </div>
 
-      <div className="max-h-[68vh] divide-y divide-white/5 overflow-y-auto scrollbar-thin">
+      <div className="max-h-[60vh] divide-y overflow-y-auto xl:max-h-none">
         {evidence.length === 0 && (
-          <div className="px-5 py-10 text-center">
-            <p className="text-sm font-medium text-slate-300">No evidence available yet</p>
-            <p className="mt-2 text-xs leading-6 text-slate-500">
-              Once the report is complete, cited web and corpus evidence will appear here.
-            </p>
-          </div>
+          <p className="px-4 py-6 text-sm text-muted">This run has no evidence to show.</p>
         )}
 
         {evidence.map((item, i) => (
@@ -209,75 +180,30 @@ function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
             ref={(el) => {
               itemRefs.current[i] = el;
             }}
-            className={`px-4 py-3 transition duration-300 ${
-              highlightN === i + 1 ? "bg-cyan-400/10" : "hover:bg-white/[0.03]"
+            className={`px-4 py-3 text-sm transition-colors ${
+              highlightN === i + 1 ? "bg-accent-soft" : ""
             }`}
           >
-            <div className="flex items-start gap-2.5">
-              <span
-                className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-2xl font-mono text-[10px] font-semibold ${
-                  highlightN === i + 1
-                    ? "bg-cyan-300/20 text-cyan-100"
-                    : "bg-white/8 text-slate-300"
-                }`}
-              >
-                [{i + 1}]
-              </span>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`status-pill ring-1 ${
-                      item.retriever === "web"
-                        ? "bg-sky-400/12 text-sky-200 ring-sky-400/20"
-                        : "bg-violet-400/12 text-violet-200 ring-violet-400/20"
-                    }`}
-                  >
-                    {item.retriever}
-                  </span>
-                  {!item.source_url && (item.source_title || item.source_chunk_id != null) && (
-                    <span className="min-w-0 break-words text-[11px] text-slate-400">
-                      {item.source_title ?? `chunk #${item.source_chunk_id}`}
-                    </span>
-                  )}
-                </div>
-
-                {item.claim && (
-                  <p
-                    className="mt-2 overflow-hidden text-xs font-medium leading-5 text-slate-100"
-                    style={{
-                      display: "-webkit-box",
-                      WebkitBoxOrient: "vertical",
-                      WebkitLineClamp: 2,
-                    }}
-                  >
-                    {item.claim}
-                  </p>
-                )}
-
-                <p
-                  className="mt-2 overflow-hidden text-[11px] leading-6 text-slate-400"
-                  style={{
-                    display: "-webkit-box",
-                    WebkitBoxOrient: "vertical",
-                    WebkitLineClamp: 3,
-                  }}
+            <p className="break-words font-semibold">
+              <span className="text-accent">[{i + 1}]</span>{" "}
+              {item.source_url ? (
+                <a
+                  href={item.source_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={item.source_url}
+                  className="hover:underline"
                 >
-                  {item.content}
-                </p>
-
-                {item.source_url && (
-                  <a
-                    href={item.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-3 block truncate text-[10px] text-cyan-200 transition hover:text-cyan-100 hover:underline"
-                  >
-                    {item.source_url}
-                  </a>
-                )}
-              </div>
-            </div>
+                  {hostOf(item.source_url)}
+                </a>
+              ) : (
+                (item.source_title ??
+                (item.source_chunk_id != null ? `chunk #${item.source_chunk_id}` : null))
+              )}
+            </p>
+            <p className="text-muted">{item.retriever === "web" ? "Web" : "Your document"}</p>
+            {item.claim && <p className="mt-1.5 line-clamp-2">{item.claim}</p>}
+            <p className="mt-1.5 line-clamp-3 text-muted">{item.content}</p>
           </div>
         ))}
       </div>
@@ -287,10 +213,11 @@ function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
 
 interface Props {
   sessionId: number;
+  question: string;
 }
 
-export function ResearchPanel({ sessionId }: Props) {
-  const [status, setStatus] = useState<string>("planning");
+export function ResearchPanel({ sessionId, question }: Props) {
+  const [status, setStatus] = useState<string | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [reportMd, setReportMd] = useState<string | null>(null);
   const [citationsValid, setCitationsValid] = useState<boolean | null>(null);
@@ -404,91 +331,77 @@ export function ResearchPanel({ sessionId }: Props) {
   const uncitedCount = reportMd?.match(/\[uncited\]/g)?.length ?? 0;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <section className="panel overflow-hidden">
-        <div className="border-b border-white/10 px-6 py-5">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <p className="eyebrow">Selected run</p>
-              <h1 className="mt-2 text-3xl font-semibold text-white">Research report</h1>
-              <p className="mt-2 text-sm leading-7 text-slate-400">
-                Stream the run live, then inspect the completed report and citation-backed source
-                material in one place.
-              </p>
+        <div className="space-y-4 px-5 py-5 sm:px-6">
+          <h1 className="whitespace-pre-line break-words text-xl font-semibold leading-snug sm:text-2xl sm:leading-snug">
+            {question}
+          </h1>
+
+          {isDone && !reportLoading && reportMd && (
+            <>
+              <div className="flex flex-wrap gap-x-5 gap-y-1">
+                {citationsValid === true && (
+                  <span className="status-pill text-success">
+                    <CheckIcon />
+                    Citations valid
+                  </span>
+                )}
+                {citationsValid === false && (
+                  <span className="status-pill text-warning">
+                    <WarningIcon />
+                    Citation problems found
+                  </span>
+                )}
+                {uncitedCount > 0 && (
+                  <span
+                    title="Sentences in the report with no citation of their own"
+                    className="status-pill text-warning"
+                  >
+                    <WarningIcon />
+                    {uncitedCount} uncited
+                  </span>
+                )}
+                {lowConfidence && (
+                  <span className="status-pill text-warning">
+                    <WarningIcon />
+                    Low confidence
+                  </span>
+                )}
+              </div>
+              {citationsValid === false && (
+                <p className="text-sm text-muted">
+                  The draft had missing or incorrect citations. Small formatting slips were
+                  repaired, and sentences whose citation could not be used were removed.
+                </p>
+              )}
+              {metrics && <MetricsRow state={metrics} />}
+            </>
+          )}
+
+          {(status === null || reportLoading) && !streamError && (
+            <p className="flex items-center gap-2 text-sm text-muted">
+              <Spinner />
+              Loading report…
+            </p>
+          )}
+
+          {(isFailed || streamError) && (
+            <div role="alert" className="alert-error">
+              {isFailed && <p className="font-semibold">Run failed</p>}
+              <p>{streamError ?? "The research run ended unexpectedly."}</p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <span className="status-pill bg-cyan-400/12 text-cyan-100 ring-1 ring-cyan-300/20">
-                {status}
-              </span>
-              {citationsValid === true && (
-                <span className="status-pill bg-emerald-400/12 text-emerald-100 ring-1 ring-emerald-300/20">
-                  citations valid
-                </span>
-              )}
-              {uncitedCount > 0 && (
-                <span
-                  title="Sentences in the report with no citation of their own"
-                  className="status-pill bg-amber-400/12 text-amber-100 ring-1 ring-amber-300/20"
-                >
-                  {uncitedCount} uncited
-                </span>
-              )}
-              {lowConfidence && (
-                <span className="status-pill bg-amber-400/12 text-amber-100 ring-1 ring-amber-300/20">
-                  low confidence
-                </span>
-              )}
-            </div>
-          </div>
+          )}
         </div>
 
-        {streamError && !isFailed && (
-          <div className="border-b border-rose-400/10 bg-rose-500/10 px-6 py-3 text-sm text-rose-200">
-            {streamError}
-          </div>
-        )}
-
-        {!isDone && !isFailed && <ProgressTimeline status={status} />}
-
-        {isFailed && (
-          <div className="px-6 py-8">
-            <div className="rounded-[24px] border border-rose-400/20 bg-rose-500/10 px-5 py-5">
-              <p className="text-lg font-semibold text-rose-100">Run failed</p>
-              <p className="mt-2 text-sm leading-7 text-rose-200/85">
-                {streamError ?? "The research run ended unexpectedly."}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {isDone && reportLoading && (
-          <div className="flex items-center gap-3 px-6 py-8 text-sm text-slate-300">
-            <svg className="h-4 w-4 animate-spin text-cyan-300" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            Loading completed report...
-          </div>
-        )}
+        {status !== null && !isDone && !isFailed && <ProgressSteps status={status} />}
       </section>
 
       {isDone && !reportLoading && reportMd && (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.18fr)_18.2rem]">
-          <section className="panel overflow-hidden">
-            <div className="border-b border-white/10 px-6 py-5">
-              <p className="eyebrow">Final output</p>
-              <h2 className="mt-2 text-2xl font-semibold text-white">Validated report</h2>
-              <p className="mt-2 text-sm leading-7 text-slate-400">
-                Review the finished brief below. Numbered citations on the page map directly to the
-                evidence rail on the right.
-              </p>
-              {metrics && <MetricsRow state={metrics} />}
-            </div>
-
-            <div className="px-6 py-6">
-              <div className="space-y-4 text-[15px] leading-8 text-slate-300">
-                <ReportMarkdown reportMd={reportMd} onCiteClick={handleCiteClick} />
-              </div>
+        <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <section aria-label="Report" className="panel min-w-0 px-5 py-6 sm:px-8 sm:py-8">
+            <div className="mx-auto max-w-[62ch] space-y-4 break-words font-serif text-[1.0625rem] leading-relaxed">
+              <ReportMarkdown reportMd={reportMd} onCiteClick={handleCiteClick} />
             </div>
           </section>
 

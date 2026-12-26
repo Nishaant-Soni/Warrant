@@ -47,42 +47,32 @@ export function DocumentList({ refreshKey }: Props) {
   }
 
   return (
-    <section aria-label="Your documents">
-      <h4 className="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">
-        Your documents
-      </h4>
-
+    <div>
       {error && (
-        <div
-          role="alert"
-          className="mt-3 rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-xs leading-6 text-rose-200"
-        >
+        <div role="alert" className="alert-error mb-3">
           {error}
         </div>
       )}
 
       {documents?.length === 0 && (
-        <p className="mt-3 text-xs leading-6 text-slate-400">
+        <p className="border-t pt-4 text-sm text-muted">
           No documents yet. Anything you upload will be listed here.
         </p>
       )}
 
       {documents && documents.length > 0 && (
-        <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto scrollbar-thin">
+        <ul aria-label="Your documents" className="max-h-80 divide-y overflow-y-auto border-t text-sm">
           {documents.map((doc) => {
             const name = doc.title || `Document ${doc.document_id}`;
             const deleting = deletingId === doc.document_id;
             return (
-              <li
-                key={doc.document_id}
-                className="rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-3 text-xs"
-              >
+              <li key={doc.document_id} className="py-3">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-white" title={name}>
+                    <p className="truncate font-semibold" title={name}>
                       {name}
                     </p>
-                    <p className="mt-1 text-slate-400">
+                    <p className="text-muted">
                       {doc.chunks} {doc.chunks === 1 ? "passage" : "passages"} · added{" "}
                       {relativeTime(doc.created_at)}
                     </p>
@@ -92,7 +82,7 @@ export function DocumentList({ refreshKey }: Props) {
                       type="button"
                       aria-label={`Delete ${name}`}
                       onClick={() => setConfirmingId(doc.document_id)}
-                      className="button-secondary shrink-0"
+                      className="shrink-0 rounded px-2 py-1 font-semibold text-muted -outline-offset-2 hover:bg-hover hover:text-danger"
                     >
                       Delete
                     </button>
@@ -100,8 +90,8 @@ export function DocumentList({ refreshKey }: Props) {
                 </div>
 
                 {confirmingId === doc.document_id && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
-                    <p className="text-slate-300">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-3 pb-1 pr-1">
+                    <p>
                       Delete this document? This can&apos;t be undone. Past reports keep the
                       passages they used.
                     </p>
@@ -118,7 +108,7 @@ export function DocumentList({ refreshKey }: Props) {
                         type="button"
                         onClick={() => void handleDelete(doc.document_id)}
                         disabled={deleting}
-                        className="button-secondary text-rose-200"
+                        className="button-secondary border-danger text-danger"
                       >
                         {deleting ? "Deleting..." : "Yes, delete"}
                       </button>
@@ -130,6 +120,6 @@ export function DocumentList({ refreshKey }: Props) {
           })}
         </ul>
       )}
-    </section>
+    </div>
   );
 }

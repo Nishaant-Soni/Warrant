@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { postResearch } from "../lib/api";
+import { Spinner } from "./Icons";
 
 interface Props {
-  onSubmitted: (sessionId: number) => void;
+  onSubmitted: (sessionId: number, question: string) => void;
 }
 
 export function QuestionForm({ onSubmitted }: Props) {
@@ -20,7 +21,7 @@ export function QuestionForm({ onSubmitted }: Props) {
     setError(null);
     try {
       const { session_id } = await postResearch(trimmed);
-      onSubmitted(session_id);
+      onSubmitted(session_id, trimmed);
       setQuestion("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
@@ -30,52 +31,40 @@ export function QuestionForm({ onSubmitted }: Props) {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3.5">
+    <form onSubmit={handleSubmit} className="space-y-4">
       <div>
-        <p className="eyebrow">Start a new run</p>
-        <h3 className="mt-2 text-2xl font-semibold text-white">Draft the research brief</h3>
-        <p className="mt-1.5 max-w-2xl text-sm leading-6 text-slate-400">
-          Ask one focused question and the system will return a cited report with inspectable
-          evidence.
+        <h1 className="text-2xl font-semibold leading-snug">New research</h1>
+        <p id="question-hint" className="text-sm text-muted">
+          Ask one focused question. You&apos;ll get a report with a source for each cited claim.
         </p>
       </div>
 
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-slate-200">Research question</label>
+      <div>
+        <label htmlFor="question" className="field-label">
+          Research question
+        </label>
         <textarea
+          id="question"
+          aria-describedby="question-hint"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          rows={3}
-          className="textarea-field"
-          placeholder="Example: Compare how top teams evaluate retrieval quality for internal research copilots. Include concrete metrics, failure modes, and what is practical to instrument in production."
+          rows={4}
+          className="field resize-y"
+          placeholder="Example: How do heat pumps compare with gas boilers on running costs in cold climates?"
           disabled={submitting}
         />
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+        <div role="alert" className="alert-error">
           {error}
         </div>
       )}
 
-      <div className="flex justify-end border-t border-white/10 pt-3.5">
+      <div className="flex justify-end">
         <button type="submit" disabled={!canSubmit} className="button-primary">
-          {submitting ? (
-            <>
-              <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
-                <circle className="opacity-20" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4z" />
-              </svg>
-              Launching run...
-            </>
-          ) : (
-            <>
-              Start research
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4">
-                <path fillRule="evenodd" d="M11.72 4.22a.75.75 0 0 1 1.06 0l5 5a.75.75 0 0 1 0 1.06l-5 5a.75.75 0 1 1-1.06-1.06l3.72-3.72H3a.75.75 0 0 1 0-1.5h12.44l-3.72-3.72a.75.75 0 0 1 0-1.06z" clipRule="evenodd" />
-              </svg>
-            </>
-          )}
+          {submitting && <Spinner />}
+          {submitting ? "Starting…" : "Start research"}
         </button>
       </div>
     </form>
