@@ -34,9 +34,9 @@ function Workspace({ email }: { email: string }) {
 
   return (
     <div className="min-h-screen">
-      <header className="sticky top-0 z-20 border-b bg-surface">
+      <header className="sticky top-0 z-20 border-b bg-page">
         <div className="flex h-14 items-center justify-between gap-4 px-4 sm:px-6">
-          <p className="text-lg font-semibold">Warrant</p>
+          <p className="font-serif text-xl font-semibold">Warrant</p>
           <div className="flex min-w-0 items-center gap-4 text-sm">
             <HealthBadge />
             <span className="hidden truncate text-muted sm:block">{email}</span>
@@ -61,14 +61,14 @@ function Workspace({ email }: { email: string }) {
 
         <main className="min-w-0 flex-1 px-4 py-6 sm:px-6">
           {selectedRun === null ? (
-            <div className="mx-auto max-w-3xl space-y-6">
-              <section className="panel px-5 py-5 sm:px-6">
+            <div className="mx-auto max-w-3xl space-y-10 py-4">
+              <section>
                 <QuestionForm onSubmitted={handleSubmitted} />
               </section>
 
-              <section className="panel space-y-5 px-5 py-5 sm:px-6">
+              <section className="space-y-5 border-t pt-8">
                 <div>
-                  <h2 className="text-lg font-semibold">Your documents</h2>
+                  <h2 className="font-serif text-[1.3125rem] font-semibold">Your documents</h2>
                   <p className="text-sm text-muted">
                     Research runs search these files as well as the web.
                   </p>

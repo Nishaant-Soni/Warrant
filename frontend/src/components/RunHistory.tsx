@@ -29,7 +29,7 @@ const IN_PROGRESS = new Set([
 
 function RunStatus({ status }: { status: string }) {
   const running = IN_PROGRESS.has(status);
-  const color = running ? "text-accent" : status === "failed" ? "text-danger" : "";
+  const color = running ? "text-ink" : status === "failed" ? "text-danger" : "";
   return (
     <span className={`inline-flex items-center gap-1.5 capitalize ${color}`}>
       {running && (
@@ -98,7 +98,7 @@ export function RunHistory({
   }, [selectedSessionId, refreshKey]);
 
   return (
-    <aside className="border-b bg-surface lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-72 lg:flex-none lg:flex-col lg:border-b-0 lg:border-r">
+    <aside className="border-b bg-page lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-72 lg:flex-none lg:flex-col lg:border-b-0 lg:border-r">
       <div className="space-y-4 px-4 pb-2 pt-4">
         <button
           type="button"
@@ -141,7 +141,7 @@ export function RunHistory({
                     onClick={() => onSelect(run.session_id, run.question)}
                     aria-current={selected ? "true" : undefined}
                     className={`w-full rounded-md px-2 py-2 text-left text-sm -outline-offset-2 ${
-                      selected ? "bg-accent-soft" : "hover:bg-hover"
+                      selected ? "bg-hover" : "hover:bg-hover"
                     }`}
                   >
                     <span className={`line-clamp-2 break-words ${selected ? "font-semibold" : ""}`}>

@@ -15,7 +15,7 @@ function render(md: string) {
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
-    root.render(<ReportMarkdown reportMd={md} onCiteClick={() => {}} />);
+    root.render(<ReportMarkdown reportMd={md} onCiteToggle={() => {}} />);
   });
 }
 
