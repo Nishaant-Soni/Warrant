@@ -129,6 +129,7 @@ class Evidence(Base):
     source_chunk_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("chunks.id")
     )
+    source_title: Mapped[str | None] = mapped_column(Text)
     retriever: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DocumentList } from "./components/DocumentList";
 import { DocumentUploadForm } from "./components/DocumentUploadForm";
 import { HealthBadge } from "./components/HealthBadge";
 import { QuestionForm } from "./components/QuestionForm";
@@ -17,6 +18,7 @@ function AppInner() {
   const { user, loading, logout } = useAuth();
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [documentsRefreshKey, setDocumentsRefreshKey] = useState(0);
 
   if (loading) return null;
   if (!user) return <LoginPage />;
@@ -96,7 +98,8 @@ function AppInner() {
                         retrieve them during synthesis.
                       </p>
                     </div>
-                    <DocumentUploadForm />
+                    <DocumentUploadForm onUploaded={() => setDocumentsRefreshKey((k) => k + 1)} />
+                    <DocumentList refreshKey={documentsRefreshKey} />
                   </div>
                 </section>
               </div>

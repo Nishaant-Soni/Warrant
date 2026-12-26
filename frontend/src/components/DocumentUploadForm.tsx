@@ -9,7 +9,11 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-export function DocumentUploadForm() {
+interface Props {
+  onUploaded: () => void;
+}
+
+export function DocumentUploadForm({ onUploaded }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -33,6 +37,7 @@ export function DocumentUploadForm() {
       setResult({ ...out, name: file.name });
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
+      onUploaded();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {

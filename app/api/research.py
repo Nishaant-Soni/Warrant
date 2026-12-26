@@ -186,6 +186,7 @@ class EvidenceOut(BaseModel):
     content: str | None = None
     source_url: str | None = None
     source_chunk_id: int | None = None
+    source_title: str | None = None
     retriever: str
 
 
@@ -213,6 +214,7 @@ def get_evidence(
             content=r.content,
             source_url=r.source_url,
             source_chunk_id=r.source_chunk_id,
+            source_title=r.source_title,
             retriever=r.retriever,
         )
         for r in rows

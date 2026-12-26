@@ -124,6 +124,7 @@ def _persist_result(session_id, final: dict) -> None:
                     content=ev.content,
                     source_url=ev.source_url,
                     source_chunk_id=chunk_id,
+                    source_title=ev.source_title,
                     retriever=ev.retriever,
                 )
             )

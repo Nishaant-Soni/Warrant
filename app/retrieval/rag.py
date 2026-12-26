@@ -8,6 +8,14 @@ from app.embeddings import embed_query
 from app.models.evidence import Evidence
 
 
+def passage_title(title: str | None, document_id: int, chunk_index: int) -> str:
+    """Name a chunk by its document, e.g. "notes.pdf (passage 3)". The title is the uploader's
+    text and ends up in the report's one-line-per-source list, so keep it to one line and free
+    of brackets that would read as a citation marker."""
+    name = " ".join((title or "").split()).translate(str.maketrans("[]", "()"))[:120]
+    return f"{name or f'document {document_id}'} (passage {chunk_index + 1})"
+
+
 def rag_retrieve(
     query: str,
     k: int = 5,
@@ -31,17 +39,20 @@ def rag_retrieve(
         )
     query_vector = embed_query(query)
     with SessionLocal() as db:
-        q = select(Chunk).join(Document, Chunk.document_id == Document.id)
+        q = select(Chunk, Document.title).join(
+            Document, Chunk.document_id == Document.id
+        )
         if user_id is not None:
             q = q.where(Document.user_id == user_id)
-        chunks = (
-            db.execute(
-                q.order_by(Chunk.embedding.cosine_distance(query_vector)).limit(k)
-            )
-            .scalars()
-            .all()
-        )
+        rows = db.execute(
+            q.order_by(Chunk.embedding.cosine_distance(query_vector)).limit(k)
+        ).all()
     return [
-        Evidence(content=c.content, source_chunk_id=c.id, retriever="rag")
-        for c in chunks
+        Evidence(
+            content=c.content,
+            source_chunk_id=c.id,
+            source_title=passage_title(title, c.document_id, c.chunk_index),
+            retriever="rag",
+        )
+        for c, title in rows
     ]

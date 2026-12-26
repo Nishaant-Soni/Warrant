@@ -169,7 +169,7 @@ chunks         (id, document_id fk, chunk_index, content, embedding vector(384))
 research_sessions (id, question, status, plan jsonb, low_confidence bool,
                    stripped_fraction float, error text, user_id fk?, created_at, completed_at)
 evidence       (id, session_id fk, claim, content, source_url, source_chunk_id fk?,
-                retriever, created_at)
+                source_title, retriever, created_at)
 reports        (id, session_id fk, report_md, citations_valid bool,
                 faithfulness float, answer_relevancy float, hallucination_rate float,
                 created_at)
@@ -194,13 +194,15 @@ Similarity search is exact over the requesting user's chunks, found via an index
 | GET | `/auth/me` | Return the current user (state rehydration) |
 | POST | `/documents` | Ingest raw text (JSON body): chunk, embed, store |
 | POST | `/documents/upload` | Ingest a file upload (`.txt`/`.md`/`.pdf`, ≤ 5 MB): parsed server-side via pypdf |
+| GET | `/documents` | List the user's documents, newest first |
+| DELETE | `/documents/{id}` | Delete a document and its chunks; past reports and evidence are kept |
 | POST | `/research` | Start a research session (async) → `{session_id}` |
 | GET | `/research?limit=N` | List recent sessions (slim summaries, newest-first) — drives the React sidebar |
 | GET | `/research/{id}` | Poll status + final report when ready |
 | GET | `/research/{id}/stream` | SSE stream of per-agent progress events |
 | GET | `/research/{id}/evidence` | Inspect the evidence behind the report |
 
-All `/research*` and `/documents*` endpoints require a valid access-token cookie (Phase 6); `/health` is the only public data path. Reads are scoped to the authenticated user, and cross-user access to a session returns `404` (indistinguishable from a nonexistent ID — see §12).
+All `/research*` and `/documents*` endpoints require a valid access-token cookie (Phase 6); `/health` is the only public data path. Reads are scoped to the authenticated user, and cross-user access to a session or document returns `404` (indistinguishable from a nonexistent ID — see §12).
 
 Research runs are dispatched as background tasks; the client polls or subscribes to the stream. Status moves through `planning → researching → critiquing → writing → validating → done | failed`.
 
