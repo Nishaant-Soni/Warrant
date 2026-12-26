@@ -16,7 +16,7 @@
     --line: #d3d7dd;
     --control: #7d8592; /* input borders: 3:1 against page and sheet */
     --ink: #1a1d24;
-    --muted: #5b6270;
+    --muted: #474e5a; /* darker, for easier reading on the light page */
     --ink-on: #ffffff; /* text on an ink button */
     --highlight: #f5dd5c;
     --success: #1b6e47;
