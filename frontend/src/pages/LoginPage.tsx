@@ -57,7 +57,7 @@ export function LoginPage() {
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
           <p className="font-serif text-[2rem] font-semibold">Warrant</p>
-          <p className="text-muted">Research reports with sources you can check.</p>
+          <p className="mt-2 text-muted">Research reports with sources you can check.</p>
         </div>
 
         <section className="sheet p-6">

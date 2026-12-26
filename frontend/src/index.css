@@ -35,7 +35,7 @@
       --line: #364053;
       --control: #737d90;
       --ink: #e6e8ec;
-      --muted: #9ba3b0;
+      --muted: #b4bbc6; /* lighter, for easier reading on the slate page */
       --ink-on: #1c2230;
       --highlight: #5c5020;
       --success: #6cc79a;
