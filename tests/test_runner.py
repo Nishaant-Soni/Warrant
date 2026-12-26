@@ -307,3 +307,42 @@ def test_failed_status_is_retried_when_the_database_is_down(monkeypatch):
 
     assert asyncio.run(runner.run_research(1, "Q")) is None
     assert attempts == ["failed", "failed"]
+
+
+def test_a_hanging_database_write_does_not_block_the_event_loop(monkeypatch):
+    import threading
+
+    from app.graph import runner
+
+    class _Graph:
+        async def astream_events(self, *args, **kwargs):
+            yield {"event": "on_chain_start", "name": "planner", "parent_ids": ["r"]}
+            raise RuntimeError("boom")  # skip persisting; ends on the failed status
+
+    release = threading.Event()
+    writes = []
+
+    def _hanging_update(session_id, **fields):
+        writes.append(fields["status"])
+        if fields["status"] == "planning":
+            assert release.wait(5), "the test never released the write"
+
+    monkeypatch.setattr(runner, "build_graph", _Graph)
+    monkeypatch.setattr(runner, "_update_session", _hanging_update)
+
+    async def _main():
+        run = asyncio.create_task(runner.run_research(1, "Q"))
+        ticks = 0
+        while not writes:  # wait until the stage write has started
+            await asyncio.sleep(0.01)
+        for _ in range(5):  # the loop still runs other work while that write hangs
+            await asyncio.sleep(0.01)
+            ticks += 1
+        assert not run.done()
+        release.set()
+        return ticks, await run
+
+    ticks, result = asyncio.run(_main())
+    assert ticks == 5
+    assert result is None
+    assert writes == ["planning", "failed"]

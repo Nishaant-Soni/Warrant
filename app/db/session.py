@@ -7,7 +7,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 
-engine = create_engine(settings.database_url, future=True)
+# Seconds to wait when opening a connection, so an unreachable database fails a request or
+# write quickly instead of hanging until the OS gives up (often over a minute).
+_CONNECT_TIMEOUT_S = 5
+
+engine = create_engine(
+    settings.database_url,
+    future=True,
+    connect_args={"connect_timeout": _CONNECT_TIMEOUT_S},
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 

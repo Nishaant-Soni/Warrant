@@ -103,7 +103,7 @@ flowchart TD
 | `[ev:i]` pointing past the evidence list | Whole sentence dropped |
 | Unreadable `[ev…]` token (e.g. `[ev:0, ev:3]`) or a bare `[n]` | Whole sentence dropped (display numbers are assigned only by the validator) |
 | `Claim. [ev:i]` (citation after the full stop) | Counted as part of the sentence before it |
-| Sentence with no citation at all | Kept, but marked `[uncited]`; the UI shows the mark and a count |
+| Sentence with no citation at all | Kept, but marked `[uncited]`; the UI shows the mark and a count. A sentence wrapped over several lines is checked as one, and a bold label line such as `**Running costs**` is not a claim |
 | No citations survive | Report flagged `low_confidence`; no `## Sources` |
 
 `citations_valid` is `true` only if the Writer's original output used the exact `[ev:i]` format, every index resolved, and at least one citation was present. `low_confidence` is set when more than half the cited sentences were dropped, or when none remain. Neither changes when a sentence is marked `[uncited]`: such a sentence may be covered by a citation later in its paragraph, or by nothing, and the mark tells the reader to check. The validator confirms that a cited source exists, not that it supports the sentence.
@@ -150,7 +150,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Retrieval** | ✅ | Document ingestion (chunk + embed + store), pgvector similarity search, Tavily web search |
 | **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop |
 | **Async API** | ✅ | `POST /research` fires background run; SSE streams per-agent progress; full status lifecycle; LangSmith tracing |
-| **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path (the failed status is retried if the database is down), startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
+| **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path (the runner's database writes run on their own threads and connections time out after 5 s, so an unreachable database never freezes the API; the failed status is retried if the database is down, and a run that still ended without one is shown and saved as failed by the run list, detail and progress stream), startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 50-question golden dataset (half web, half document corpus; two-thirds outside AI), self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
 | **Critic tuning** | ✅ | Tightened gate avoids the original's ~2× cost; no measurable effect on hallucination (n=50) |
 | **React UI** | ✅ | Light and dark themes (follows the system setting), SSE-driven progress steps, Markdown report under the question it answers, a warning when the citation check fails, evidence inspector with citation-click-to-scroll, document list with delete, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |

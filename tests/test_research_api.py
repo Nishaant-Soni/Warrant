@@ -278,7 +278,8 @@ def test_get_research_missing_returns_404(override_auth):
 
 
 @requires_db
-def test_get_research_before_and_after_completion(override_auth):
+def test_get_research_before_and_after_completion(monkeypatch, override_auth):
+    import app.api.research as research
     from app.db.models import Report, ResearchSession
     from app.db.session import SessionLocal
     from tests.conftest import FAKE_USER_ID
@@ -290,6 +291,7 @@ def test_get_research_before_and_after_completion(override_auth):
         db.add(session)
         db.commit()
         session_id = session.id
+    monkeypatch.setattr(research, "_active_runs", {session_id})  # the run is going
 
     client = TestClient(app)
 
@@ -366,21 +368,28 @@ def test_get_evidence_returns_web_and_rag_items(override_auth):
 
 
 @requires_db
-def test_list_research_returns_recent_first_with_summary_shape(override_auth):
+def test_list_research_returns_recent_first_with_summary_shape(
+    monkeypatch, override_auth
+):
     """Plan 5.7: the sidebar query. Three sessions inserted in order; the list returns them
     newest-first, with the slim summary shape (no report_md / citations_valid)."""
+    import app.api.research as research
     from app.db.models import ResearchSession
     from app.db.session import SessionLocal
     from tests.conftest import FAKE_USER_ID
 
     with SessionLocal() as db:
-        for q, status in [
-            ("first question", "done"),
-            ("second question", "researching"),
-            ("third question", "planning"),
-        ]:
-            db.add(ResearchSession(question=q, status=status, user_id=FAKE_USER_ID))
+        sessions = [
+            ResearchSession(question=q, status=status, user_id=FAKE_USER_ID)
+            for q, status in [
+                ("first question", "done"),
+                ("second question", "researching"),
+                ("third question", "planning"),
+            ]
+        ]
+        db.add_all(sessions)
         db.commit()
+        monkeypatch.setattr(research, "_active_runs", {s.id for s in sessions})
 
     client = TestClient(app)
     rows = client.get("/research").json()
@@ -491,3 +500,132 @@ def test_progress_reads_do_not_wait_for_the_default_thread_pool(monkeypatch):
             await blocker
 
     assert '"done"' in asyncio.run(_body())
+
+
+def _dead_run(status: str = "researching") -> int:
+    """A run row that is not finished, for a run that is not going (it died)."""
+    from app.db.models import ResearchSession
+    from app.db.session import SessionLocal
+    from tests.conftest import FAKE_USER_ID
+
+    with SessionLocal() as db:
+        session = ResearchSession(question="Q", status=status, user_id=FAKE_USER_ID)
+        db.add(session)
+        db.commit()
+        return session.id
+
+
+def _saved(session_id: int):
+    from app.db.models import ResearchSession
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        return db.get(ResearchSession, session_id)
+
+
+@requires_db
+def test_dead_run_is_failed_in_the_detail_and_saved(override_auth):
+    from app.graph.runner import _GENERIC_RUN_ERROR
+
+    session_id = _dead_run()
+    body = TestClient(app).get(f"/research/{session_id}").json()
+    assert body["status"] == "failed"
+    assert body["error"] == _GENERIC_RUN_ERROR
+    assert body["low_confidence"] is False
+
+    saved = _saved(session_id)
+    assert saved.status == "failed"
+    assert saved.error == _GENERIC_RUN_ERROR
+    assert saved.completed_at is not None
+
+
+@requires_db
+def test_dead_run_is_failed_in_the_list_and_active_runs_are_not(
+    monkeypatch, override_auth
+):
+    import app.api.research as research
+
+    dead_id = _dead_run()
+    running_id = _dead_run("writing")
+    monkeypatch.setattr(research, "_active_runs", {running_id})
+
+    rows = {r["session_id"]: r for r in TestClient(app).get("/research").json()}
+    assert rows[dead_id]["status"] == "failed"
+    assert rows[running_id]["status"] == "writing"
+    assert _saved(dead_id).status == "failed"
+    assert _saved(running_id).status == "writing"
+
+
+@requires_db
+def test_dead_run_is_failed_even_if_saving_that_fails(monkeypatch, override_auth):
+    import app.api.research as research
+
+    session_id = _dead_run()
+
+    def _down():
+        raise RuntimeError("database unreachable")
+
+    # Only the helper's own write fails; the request's read still works.
+    monkeypatch.setattr(research, "SessionLocal", _down)
+    body = TestClient(app).get(f"/research/{session_id}").json()
+    assert body["status"] == "failed"
+    assert _saved(session_id).status == "researching"
+
+
+def test_new_run_is_active_before_it_is_saved(monkeypatch, override_auth):
+    import app.api.research as research
+
+    async def _stub_run(*args, **kwargs):
+        return None
+
+    class _FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def add(self, obj):
+            self.obj = obj
+
+        def flush(self):
+            self.obj.id = 7
+
+        def commit(self):
+            # Another request may read the row from now on.
+            assert 7 in research._active_runs
+
+    monkeypatch.setattr(research, "run_research", _stub_run)
+    monkeypatch.setattr(research, "SessionLocal", _FakeDB)
+    monkeypatch.setattr(research, "_active_runs", set())
+
+    resp = TestClient(app).post("/research", json={"question": "What is RAG?"})
+    assert resp.status_code == 202
+    assert resp.json()["session_id"] == 7
+
+
+def test_new_run_is_not_left_active_if_saving_it_fails(monkeypatch, override_auth):
+    import app.api.research as research
+
+    class _FailingDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def add(self, obj):
+            self.obj = obj
+
+        def flush(self):
+            self.obj.id = 8
+
+        def commit(self):
+            raise RuntimeError("database unreachable")
+
+    monkeypatch.setattr(research, "SessionLocal", _FailingDB)
+    monkeypatch.setattr(research, "_active_runs", set())
+
+    with pytest.raises(RuntimeError):
+        TestClient(app).post("/research", json={"question": "What is RAG?"})
+    assert research._active_runs == set()

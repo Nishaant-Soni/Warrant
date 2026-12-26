@@ -131,6 +131,16 @@ _DOT_PLACEHOLDER = "\x00"  # NUL: can't legally appear in the Writer's Markdown 
 _LOW_CONFIDENCE_THRESHOLD = 0.5
 _SOURCES_HEADING = "## Sources"
 UNCITED_MARK = "[uncited]"
+# Markdown line shapes used when joining wrapped lines (matched on the stripped line).
+_LIST_ITEM_RE = re.compile(r"(?:[-*+]|\d+[.)])\s")
+_RULE_RE = re.compile(
+    r"(?:[-*_=]\s*){3,}"
+)  # `---`, `* * *`, or a setext `===` underline
+# One bold span, nothing else on the line, not ending in sentence punctuation.
+_BOLD_LABEL_RE = re.compile(r"(\*\*|__)(?:(?!\1).)+(?<![.!?])\1")
+_QUOTE_RE = re.compile(
+    r"((?:>\s?)+)(.*)"
+)  # the `>` markers of a quoted line, and its text
 _MIN_CLAIM_WORDS = 4  # shorter pieces ("That distinction matters.") aren't worth a flag
 
 
@@ -165,6 +175,9 @@ def validate_citations(report_md: str, evidence: list[Evidence]) -> CitationRepo
     body, _ = _split_at_sources(
         report_md
     )  # we own the sources block; drop any the model added
+    # Both passes below work line by line, so a sentence wrapped over two lines must be one
+    # line first.
+    body = _join_wrapped_lines(body)
     unreadable = _unreadable_tokens(body)
 
     stripped_fraction = 0.0
@@ -245,6 +258,69 @@ def _split_sentences(line: str) -> list[str]:
     return [p.replace(_DOT_PLACEHOLDER, ".") for p in pieces]
 
 
+def _is_bold_label(text: str) -> bool:
+    """A line that is one bold span with no sentence-ending punctuation, used as a subheading
+    (`**Running costs**`). `**A** and **B**` is not one span; `**It works.**` is a sentence."""
+    return _BOLD_LABEL_RE.fullmatch(text) is not None
+
+
+def _is_block_line(text: str) -> bool:
+    """A (stripped) line that stands on its own in Markdown, so it is never joined to the
+    lines around it: heading, table row, blockquote, code fence, rule or bold label."""
+    return (
+        text.startswith(("#", "|", ">", "```"))
+        or _RULE_RE.fullmatch(text) is not None
+        or _is_bold_label(text)
+    )
+
+
+def _join_wrapped_lines(body: str) -> str:
+    """Join each paragraph or list item that is wrapped over several lines into one line.
+
+    Markdown renders a single line break inside a paragraph as a space, so the report reads
+    the same. Joining stops at blank lines, block lines (see `_is_block_line`), new list
+    items and hard breaks (a line ending in two spaces or a backslash). Code blocks are left
+    as they are, including indented ones. Inside a blockquote the same applies to the text
+    after the `>` markers, between lines of the same quote depth."""
+    out: list[str] = []
+    joinable = False  # the last line in `out` is prose that the next line may continue
+    quote_joinable: int | None = None  # same, for quoted prose: its quote depth
+    in_code = in_quoted_code = False
+    for line in body.split("\n"):
+        text = line.strip()
+        if text.startswith("```"):
+            in_code = not in_code
+        if not in_code and text.startswith(">"):
+            prefix, inner = _QUOTE_RE.fullmatch(text).groups()  # type: ignore[union-attr]
+            depth, inner = prefix.count(">"), inner.strip()
+            if inner.startswith("```"):
+                in_quoted_code = not in_quoted_code
+            prose = bool(inner) and not in_quoted_code and not _is_block_line(inner)
+            if prose and quote_joinable == depth and not _LIST_ITEM_RE.match(inner):
+                out[-1] = f"{out[-1].rstrip()} {inner}"
+            else:
+                out.append(line)
+            hard_break = line.endswith(("  ", "\\"))
+            quote_joinable = depth if prose and not hard_break else None
+            joinable = False
+            continue
+        quote_joinable, in_quoted_code = None, False
+        is_indented_code = not joinable and line.startswith(("    ", "\t"))
+        if in_code or not text or _is_block_line(text):
+            out.append(line)
+            joinable = False
+            continue
+        if is_indented_code and not _LIST_ITEM_RE.match(text):
+            out.append(line)
+            continue  # `joinable` stays False: every line of the block is kept as is
+        if joinable and not _LIST_ITEM_RE.match(text):
+            out[-1] = f"{out[-1].rstrip()} {text}"
+        else:
+            out.append(line)
+        joinable = not line.endswith(("  ", "\\"))
+    return "\n".join(out)
+
+
 def _strip_orphan_sentences(body: str, valid_max: int) -> tuple[str, float]:
     """Drop every sentence carrying an unresolved `[ev:i]` reference, an unreadable `[ev…]`
     token, or a bare `[n]` marker. Operate per line so Markdown structure (headers, list items, blank lines)
@@ -285,8 +361,8 @@ def _strip_orphan_sentences(body: str, valid_max: int) -> tuple[str, float]:
 
 def _mark_uncited_sentences(body: str) -> str:
     """Append `[uncited]` to each sentence that carries no citation. Headings, table rows,
-    code blocks, lead-ins ending in a colon and very short pieces are not claims, so they are
-    skipped."""
+    code blocks, bold labels, lead-ins ending in a colon and very short pieces are not
+    claims, so they are skipped."""
     out_lines: list[str] = []
     in_code = False
     for line in body.split("\n"):
@@ -294,7 +370,12 @@ def _mark_uncited_sentences(body: str) -> str:
         is_fence = text.startswith("```")
         if is_fence:
             in_code = not in_code
-        if is_fence or in_code or text.startswith(("#", "|")):
+        if (
+            is_fence
+            or in_code
+            or text.startswith(("#", "|"))
+            or _is_bold_label(text.rstrip())
+        ):
             out_lines.append(line)
             continue
         out_lines.append(

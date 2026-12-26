@@ -10,7 +10,9 @@ resumable: an interrupted run is marked `failed` at the next startup.
 """
 
 import asyncio
+import functools
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -32,6 +34,11 @@ _GENERIC_RUN_ERROR = "The research run failed. Please try again."
 # Waits before each attempt to save the `failed` status. The run may have failed *because* the
 # database is briefly unreachable, so one immediate attempt is not enough.
 _FAILED_STATUS_DELAYS = (0, 2, 10)
+
+# Own threads for this module's database writes: when the database is slow or unreachable,
+# a write blocks one of these, not the event loop (and every request and stream with it).
+# Not asyncio's default pool, which the agents' LLM calls can fill for minutes.
+_db_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="runner-db")
 
 # Strong refs so background scoring tasks aren't GC'd mid-run.
 _scoring_tasks: set = set()
@@ -88,9 +95,8 @@ def build_initial_state(
 
 
 def _update_session(session_id, **fields) -> None:
-    """A short synchronous UPDATE. The runner is async but the DB layer is sync; these are
-    tiny single-row writes, so we accept the brief event-loop block at v1 scale rather than
-    pull in async SQLAlchemy / a threadpool (the multi-worker scale path)."""
+    """A short synchronous UPDATE. The DB layer is sync, so `run_research` runs this on
+    `_db_pool` (see `_in_db_thread`), never on the event loop."""
     with SessionLocal() as db:
         session = db.get(ResearchSession, session_id)
         for key, value in fields.items():
@@ -170,6 +176,12 @@ def _schedule_scoring(
     task.add_done_callback(_scoring_tasks.discard)
 
 
+async def _in_db_thread(fn, *args, **kwargs):
+    """Run a blocking database write on `_db_pool` and wait for it."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_db_pool, functools.partial(fn, *args, **kwargs))
+
+
 async def run_research(session_id, question, user_id: int | None = None) -> dict | None:
     """Run the graph for an already-created session. Returns the final state, or `None` on
     failure — the failure is recorded on the session row (status `failed` + error), not
@@ -183,11 +195,11 @@ async def run_research(session_id, question, user_id: int | None = None) -> dict
             if ev["event"] == "on_chain_start":
                 status = _NODE_STATUS.get(ev.get("name"))
                 if status:
-                    _update_session(session_id, status=status)
+                    await _in_db_thread(_update_session, session_id, status=status)
             elif ev["event"] == "on_chain_end" and not ev["parent_ids"]:
                 final = ev["data"]["output"]  # the graph itself finished: full state
         try:
-            _persist_result(session_id, final)
+            await _in_db_thread(_persist_result, session_id, final)
         except Exception as persist_exc:
             # Transient DB error — the transaction fully rolled back so retrying is safe.
             logger.warning(
@@ -195,9 +207,8 @@ async def run_research(session_id, question, user_id: int | None = None) -> dict
                 session_id,
                 persist_exc,
             )
-            _persist_result(
-                session_id, final
-            )  # propagates to outer handler if it fails again
+            # Propagates to the outer handler if it fails again.
+            await _in_db_thread(_persist_result, session_id, final)
         _schedule_scoring(session_id, question, final["evidence"], final["report_md"])
         return final
     except Exception:
@@ -207,7 +218,12 @@ async def run_research(session_id, question, user_id: int | None = None) -> dict
         for delay in _FAILED_STATUS_DELAYS:
             await asyncio.sleep(delay)
             try:
-                _update_session(session_id, status="failed", error=_GENERIC_RUN_ERROR)
+                await _in_db_thread(
+                    _update_session,
+                    session_id,
+                    status="failed",
+                    error=_GENERIC_RUN_ERROR,
+                )
                 break
             except Exception:
                 logger.exception("could not mark session %s as failed", session_id)
