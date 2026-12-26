@@ -33,7 +33,7 @@ export function QuestionForm({ onSubmitted }: Props) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold leading-snug">New research</h1>
+        <h1 className="font-serif text-[2rem] leading-tight">New research</h1>
         <p id="question-hint" className="text-sm text-muted">
           Ask one focused question. You&apos;ll get a report with a source for each cited claim.
         </p>

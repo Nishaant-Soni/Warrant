@@ -1,22 +1,24 @@
-@import url("https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=Public+Sans:wght@400;600&display=swap");
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  /* Ink on paper, plus one highlighter. The highlighter is the only colour that is not a
+     status: it marks a claim and the source behind it, and is only ever a background behind
+     ink, never a text colour. */
   :root {
     color-scheme: light dark;
-    --page: #f7f8fa;
-    --surface: #ffffff;
-    --hover: #eff1f4;
-    --line: #dde1e7;
-    --control: #858e9c; /* input borders: 3:1 against page and surface */
-    --ink: #14181f;
-    --muted: #566070;
-    --accent: #1f4e8c;
-    --accent-soft: #e8eef6;
-    --accent-on: #ffffff;
+    --page: #eef0f2;
+    --surface: #ffffff; /* the sheet the report sits on, and form fields */
+    --hover: #e4e7eb;
+    --line: #d3d7dd;
+    --control: #7d8592; /* input borders: 3:1 against page and sheet */
+    --ink: #1a1d24;
+    --muted: #474e5a; /* darker, for easier reading on the light page */
+    --ink-on: #ffffff; /* text on an ink button */
+    --highlight: #f5dd5c;
     --success: #1b6e47;
     --success-soft: #e7f3ec;
     --warning: #8a5300;
@@ -27,22 +29,21 @@
 
   @media (prefers-color-scheme: dark) {
     :root {
-      --page: #0f1217;
-      --surface: #171b22;
-      --hover: #1f242d;
-      --line: #2a303a;
-      --control: #697384;
-      --ink: #e7eaef;
-      --muted: #9aa4b2;
-      --accent: #8ab4f0;
-      --accent-soft: #1e2b3d;
-      --accent-on: #0f1217;
+      --page: #1c2230;
+      --surface: #232a39;
+      --hover: #2c3446;
+      --line: #364053;
+      --control: #737d90;
+      --ink: #e6e8ec;
+      --muted: #b4bbc6; /* lighter, for easier reading on the slate page */
+      --ink-on: #1c2230;
+      --highlight: #5c5020;
       --success: #6cc79a;
-      --success-soft: #16291f;
+      --success-soft: #1d3329;
       --warning: #e3b15b;
-      --warning-soft: #2e2515;
+      --warning-soft: #3a301c;
       --danger: #f0918a;
-      --danger-soft: #351d1b;
+      --danger-soft: #402428;
     }
   }
 
@@ -55,14 +56,30 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
+  }
+
+  /* The claim behind the citation the reader picked (see `lib/claimHighlight.ts`). The
+     underline is a second cue besides colour: the wash alone is too close to the sheet. */
+  ::highlight(claim) {
+    background-color: var(--highlight);
+    color: var(--ink);
+    text-decoration-line: underline;
+    text-decoration-color: var(--ink);
+    text-decoration-thickness: 1px;
+  }
+
+  /* Fallback where the highlight API is missing: the whole paragraph, item or cell. */
+  [data-claim] {
+    background-color: var(--highlight);
   }
 }
 
 @layer components {
-  .panel {
-    @apply rounded-lg border bg-surface;
+  /* The one raised surface: the report, and the sign-in form. */
+  .sheet {
+    @apply rounded bg-surface;
   }
 
   .field {
@@ -79,7 +96,7 @@
   }
 
   .button-primary {
-    @apply border-transparent bg-accent text-accent-on enabled:hover:opacity-90;
+    @apply border-transparent bg-ink text-ink-on enabled:hover:opacity-85;
   }
 
   .button-secondary {

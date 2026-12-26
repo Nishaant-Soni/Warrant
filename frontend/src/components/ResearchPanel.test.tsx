@@ -224,3 +224,92 @@ describe("ResearchPanel document sources", () => {
     expect(container.textContent).toContain("produced no report");
   });
 });
+
+describe("ResearchPanel citation highlighter", () => {
+  const web = (content: string, url: string) => ({
+    claim: null,
+    content,
+    source_url: url,
+    source_chunk_id: null,
+    source_title: null,
+    retriever: "web",
+  });
+  // The citations in the report text (the sources list renders its numbers as buttons too).
+  const cites = () =>
+    Array.from(container.querySelectorAll<HTMLButtonElement>("[data-cite]")).slice(0, 2);
+  const marked = () =>
+    Array.from(container.querySelectorAll("aside [aria-current='true']")).map((d) => d.textContent);
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn(); // not implemented in jsdom
+    api.getEvidence.mockResolvedValue([web("first source", "https://a.example"), web("second source", "https://b.example")]);
+    api.getResearch.mockResolvedValue(
+      detail({
+        ...SCORED,
+        metrics_pending: false,
+        report_md:
+          "One claim [1]. Another claim [2].\n\n## Sources\n[1] https://a.example\n[2] https://b.example",
+      }),
+    );
+  });
+
+  it("marks the claim and its source until the same citation is picked again", async () => {
+    await renderDoneRun();
+    act(() => cites()[1].click());
+    expect(cites()[1].getAttribute("aria-pressed")).toBe("true");
+    expect(container.querySelector("[data-claim]")?.textContent).toContain("Another claim");
+    expect(marked()).toHaveLength(1);
+    expect(marked()[0]).toContain("second source");
+
+    act(() => cites()[1].click());
+    expect(cites()[1].getAttribute("aria-pressed")).toBe("false");
+    expect(container.querySelector("[data-claim]")).toBeNull();
+    expect(marked()).toHaveLength(0);
+  });
+
+  it("moves to another citation, and Escape clears it", async () => {
+    await renderDoneRun();
+    act(() => cites()[0].click());
+    act(() => cites()[1].click());
+    expect(cites().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    expect(marked()[0]).toContain("second source");
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(cites().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+    expect(marked()).toHaveLength(0);
+  });
+
+  it("a click anywhere clears the sentence's mark but keeps the source marked", async () => {
+    const claim = () => container.querySelector("[data-claim]");
+    await renderDoneRun();
+
+    act(() => cites()[0].click());
+    act(() => (container.querySelector("section[aria-label='Report'] p") as HTMLElement).click());
+    expect(claim()).toBeNull();
+    expect(cites()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(marked()[0]).toContain("first source");
+
+    // A click in the sources counts as anywhere too.
+    act(() => cites()[1].click());
+    expect(claim()).not.toBeNull();
+    act(() => (container.querySelector("aside .divide-y > div") as HTMLElement).click());
+    expect(claim()).toBeNull();
+    expect(marked()[0]).toContain("second source");
+
+    // Picking the same citation again brings the sentence's mark back.
+    act(() => cites()[1].click());
+    expect(claim()?.textContent).toContain("Another claim");
+    expect(marked()[0]).toContain("second source");
+  });
+
+  it("does not clear the mark on its own after a while", async () => {
+    await renderDoneRun();
+    act(() => cites()[0].click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(cites()[0].getAttribute("aria-pressed")).toBe("true");
+  });
+});

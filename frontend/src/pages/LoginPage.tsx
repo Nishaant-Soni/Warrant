@@ -56,11 +56,11 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center px-4 py-12">
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
-          <p className="text-2xl font-semibold">Warrant</p>
-          <p className="text-muted">Research reports with sources you can check.</p>
+          <p className="font-serif text-[2rem] font-semibold">Warrant</p>
+          <p className="mt-2 text-muted">Research reports with sources you can check.</p>
         </div>
 
-        <section className="panel p-6">
+        <section className="sheet p-6">
           <h1 className="mb-5 text-xl font-semibold">
             {mode === "signin" ? "Sign in" : "Create your account"}
           </h1>
@@ -149,7 +149,7 @@ export function LoginPage() {
           <button
             type="button"
             onClick={() => switchMode(mode === "signin" ? "signup" : "signin")}
-            className="rounded font-semibold text-accent hover:underline"
+            className="rounded font-semibold underline underline-offset-2 hover:no-underline"
           >
             {mode === "signin" ? "Create an account" : "Sign in instead"}
           </button>

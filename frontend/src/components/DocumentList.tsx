@@ -73,7 +73,7 @@ export function DocumentList({ refreshKey }: Props) {
                       {name}
                     </p>
                     <p className="text-muted">
-                      {doc.chunks} {doc.chunks === 1 ? "passage" : "passages"} · added{" "}
+                      {doc.chunks} {doc.chunks === 1 ? "passage" : "passages"}, added{" "}
                       {relativeTime(doc.created_at)}
                     </p>
                   </div>

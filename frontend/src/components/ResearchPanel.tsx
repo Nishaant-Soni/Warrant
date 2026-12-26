@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   getEvidence,
   getResearch,
@@ -8,7 +8,8 @@ import {
 } from "../lib/api";
 import { refreshTokens } from "../lib/authFetch";
 import { CheckIcon, Spinner, WarningIcon } from "./Icons";
-import { ReportMarkdown } from "./ReportMarkdown";
+import { showClaim } from "../lib/claimHighlight";
+import { ReportMarkdown, type CiteToggle } from "./ReportMarkdown";
 
 const STAGES = [
   { key: "planning", label: "Planning", body: "Breaking the question into sub-questions" },
@@ -120,7 +121,7 @@ function ProgressSteps({ status }: { status: string }) {
   const currentIdx = STAGES.findIndex((stage) => stage.key === status);
 
   return (
-    <div className="border-t px-5 py-4 sm:px-6">
+    <div className="border-t pt-4">
       <ol className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
         {STAGES.map((stage, i) => {
           const done = i < currentIdx;
@@ -130,7 +131,7 @@ function ProgressSteps({ status }: { status: string }) {
               key={stage.key}
               aria-current={active ? "step" : undefined}
               className={`flex items-center gap-1.5 ${
-                active ? "font-semibold text-accent" : done ? "text-ink" : "text-muted"
+                active ? "font-semibold text-ink" : done ? "text-ink" : "text-muted"
               }`}
             >
               {done ? (
@@ -163,15 +164,17 @@ interface EvidencePanelProps {
 
 function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
   return (
-    <aside className="panel flex flex-col overflow-hidden xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)]">
-      <div className="border-b px-4 py-3">
-        <h2 className="font-semibold">Evidence</h2>
-        <p className="text-sm text-muted">Click a citation to find its source here.</p>
+    <aside className="flex flex-col xl:sticky xl:top-20 xl:max-h-[calc(100vh-6.5rem)]">
+      <div className="pb-3">
+        <h2 className="font-serif text-[1.3125rem] font-semibold">Sources</h2>
+        <p className="text-sm text-muted">
+          Select a citation to mark its claim and its source together.
+        </p>
       </div>
 
-      <div className="max-h-[60vh] divide-y overflow-y-auto xl:max-h-none">
+      <div className="max-h-[60vh] divide-y overflow-y-auto border-y xl:max-h-none">
         {evidence.length === 0 && (
-          <p className="px-4 py-6 text-sm text-muted">This run has no evidence to show.</p>
+          <p className="py-6 text-sm text-muted">This run has no evidence to show.</p>
         )}
 
         {evidence.map((item, i) => (
@@ -180,12 +183,12 @@ function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
             ref={(el) => {
               itemRefs.current[i] = el;
             }}
-            className={`px-4 py-3 text-sm transition-colors ${
-              highlightN === i + 1 ? "bg-accent-soft" : ""
-            }`}
+            aria-current={highlightN === i + 1 ? "true" : undefined}
+            // Grey text is too faint on the highlighter, so the marked source is all ink.
+            className={`px-2 py-3 text-sm ${highlightN === i + 1 ? "bg-highlight [&_*]:text-ink" : ""}`}
           >
             <p className="break-words font-semibold">
-              <span className="text-accent">[{i + 1}]</span>{" "}
+              <span>[{i + 1}]</span>{" "}
               {item.source_url ? (
                 <a
                   href={item.source_url}
@@ -224,7 +227,14 @@ export function ResearchPanel({ sessionId, question }: Props) {
   const [lowConfidence, setLowConfidence] = useState<boolean | null>(null);
   const [evidence, setEvidence] = useState<EvidenceItem[]>([]);
   const [reportLoading, setReportLoading] = useState(false);
-  const [highlightN, setHighlightN] = useState<number | null>(null);
+  // The citation the reader picked. Its source stays marked until cleared; `claim` says
+  // whether its sentence in the report is marked too (a click elsewhere clears just that).
+  const [activeCite, setActiveCite] = useState<{
+    id: string;
+    n: number;
+    el: HTMLElement;
+    claim: boolean;
+  } | null>(null);
   const [metrics, setMetrics] = useState<MetricsState | null>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const esRef = useRef<EventSource | null>(null);
@@ -320,11 +330,55 @@ export function ResearchPanel({ sessionId, question }: Props) {
     };
   }, [sessionId]);
 
-  function handleCiteClick(n: number) {
-    setHighlightN(n);
-    itemRefs.current[n - 1]?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    setTimeout(() => setHighlightN(null), 1500);
-  }
+  // Picking another citation moves both marks. Picking the same one again clears them, or
+  // brings its sentence's mark back if a click elsewhere had cleared it.
+  const toggleCite = useCallback<CiteToggle>((el, id, n) => {
+    setActiveCite((current) =>
+      current?.id !== id
+        ? { id, n, el, claim: true }
+        : current.claim
+          ? null
+          : { ...current, claim: true },
+    );
+  }, []);
+
+  const activeId = activeCite?.id ?? null;
+  const activeEl = activeCite?.el ?? null;
+  const activeN = activeCite?.n ?? null;
+  const claimShown = activeCite?.claim ?? false;
+
+  // The source: bring it into view when a citation is picked; Escape clears both marks.
+  useEffect(() => {
+    if (activeId === null || activeN === null) return;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    itemRefs.current[activeN - 1]?.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "nearest",
+    });
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setActiveCite(null);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [activeId, activeN]);
+
+  // The sentence: marked until a click anywhere but on a citation, which handles its own.
+  useEffect(() => {
+    if (!activeEl || !claimShown) return;
+    const clear = showClaim(activeEl);
+    function onClick(e: MouseEvent) {
+      if (!(e.target instanceof Element) || !e.target.closest("[data-cite]")) {
+        setActiveCite((current) => (current ? { ...current, claim: false } : current));
+      }
+    }
+    document.addEventListener("click", onClick);
+    return () => {
+      clear();
+      document.removeEventListener("click", onClick);
+    };
+  }, [activeEl, claimShown]);
+
+  const highlightN = activeCite?.n ?? null;
 
   const isDone = status === "done";
   const isFailed = status === "failed";
@@ -332,9 +386,9 @@ export function ResearchPanel({ sessionId, question }: Props) {
 
   return (
     <div className="space-y-6">
-      <section className="panel overflow-hidden">
-        <div className="space-y-4 px-5 py-5 sm:px-6">
-          <h1 className="whitespace-pre-line break-words text-xl font-semibold leading-snug sm:text-2xl sm:leading-snug">
+      <section className="space-y-4">
+        <div className="space-y-4">
+          <h1 className="whitespace-pre-line break-words font-serif text-[1.75rem] leading-tight sm:text-[2.25rem] sm:leading-tight">
             {question}
           </h1>
 
@@ -405,9 +459,13 @@ export function ResearchPanel({ sessionId, question }: Props) {
 
       {isDone && !reportLoading && reportMd && (
         <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-          <section aria-label="Report" className="panel min-w-0 px-5 py-6 sm:px-8 sm:py-8">
+          <section aria-label="Report" className="sheet min-w-0 px-5 py-6 sm:px-10 sm:py-10">
             <div className="mx-auto max-w-[62ch] space-y-4 break-words font-serif text-[1.0625rem] leading-relaxed">
-              <ReportMarkdown reportMd={reportMd} onCiteClick={handleCiteClick} />
+              <ReportMarkdown
+                reportMd={reportMd}
+                activeCiteId={activeCite?.id ?? null}
+                onCiteToggle={toggleCite}
+              />
             </div>
           </section>
 
