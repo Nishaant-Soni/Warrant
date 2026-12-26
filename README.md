@@ -2,7 +2,7 @@
 
 *A claim is only as good as what warrants it.*
 
-A production-grade multi-agent system that accepts a research question, plans an investigation, gathers evidence from the live web and a private document corpus, critiques and fact-checks its own findings, and delivers a fully cited Markdown report.
+Multi-agent research assistant: accepts a research question, plans an investigation, gathers evidence from the web and your own documents, has a critic check it for gaps, and writes a Markdown report in which every citation points to a real source. Evaluated with Ragas.
 
 **Stack:** LangGraph · FastAPI · PostgreSQL + pgvector · OpenAI · Tavily · React + Vite + TypeScript + Tailwind · LangSmith · Ragas · Docker Compose
 
