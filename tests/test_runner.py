@@ -285,3 +285,25 @@ def test_run_research_keeps_evidence_from_both_passes(monkeypatch):
     final = asyncio.run(run_research(_new_session(), "Q"))
     assert final is not None
     assert [e.content for e in final["evidence"]] == ["e1", "e2"]
+
+
+def test_failed_status_is_retried_when_the_database_is_down(monkeypatch):
+    from app.graph import runner
+
+    class _Graph:
+        def astream_events(self, *args, **kwargs):
+            raise RuntimeError("boom")
+
+    attempts = []
+
+    def _flaky_update(session_id, **fields):
+        attempts.append(fields["status"])
+        if len(attempts) == 1:
+            raise ConnectionError("database down")
+
+    monkeypatch.setattr(runner, "build_graph", _Graph)
+    monkeypatch.setattr(runner, "_update_session", _flaky_update)
+    monkeypatch.setattr(runner, "_FAILED_STATUS_DELAYS", (0, 0, 0))
+
+    assert asyncio.run(runner.run_research(1, "Q")) is None
+    assert attempts == ["failed", "failed"]

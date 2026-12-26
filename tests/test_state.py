@@ -1,6 +1,6 @@
 from langgraph.graph import END, START, StateGraph
 
-from app.graph.state import Critique, ResearchState
+from app.graph.state import Critique, ResearchState, _merge_evidence
 from app.models.evidence import Evidence
 
 
@@ -90,3 +90,21 @@ def test_evidence_reducer_dedups_by_source_within_and_across_nodes():
     # appended to its entry, an identical one is not
     assert [e.content for e in out["evidence"]] == ["x1\n\nx2-diff-snippet", "y", "z"]
     assert x.content == "x1"  # inputs are not mutated
+
+
+def test_same_named_documents_get_distinct_source_titles():
+    # The report lists sources by title, so two files called notes.pdf must not look the same.
+    first, second = (
+        Evidence(
+            content=c,
+            retriever="rag",
+            source_chunk_id=i,
+            source_title="notes.pdf (passage 1)",
+        )
+        for i, c in ((5, "a"), (9, "b"))
+    )
+    merged = _merge_evidence([], [first, second, second])
+    assert [e.source_title for e in merged] == [
+        "notes.pdf (passage 1)",
+        "notes.pdf (passage 1) #9",
+    ]

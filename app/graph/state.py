@@ -38,6 +38,14 @@ def _merge_evidence(existing: list[Evidence], new: list[Evidence]) -> list[Evide
     for ev in new:
         key = _source_key(ev)
         if key not in index:
+            if ev.source_title and any(
+                e.source_title == ev.source_title for e in merged
+            ):
+                # Two documents with the same name: the report lists sources by title, so
+                # the title alone must say which passage was cited.
+                ev = ev.model_copy(
+                    update={"source_title": f"{ev.source_title} #{ev.source_chunk_id}"}
+                )
             index[key] = len(merged)
             merged.append(ev)
             continue

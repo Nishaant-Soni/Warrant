@@ -217,4 +217,10 @@ describe("ResearchPanel document sources", () => {
     expect(rail()[0]).toContain("no longer available");
     expect(rail()[1]).toContain("second");
   });
+
+  it("says so when a finished run has no report", async () => {
+    api.getResearch.mockResolvedValue(detail({ report_md: "", low_confidence: true }));
+    await renderDoneRun();
+    expect(container.textContent).toContain("produced no report");
+  });
 });

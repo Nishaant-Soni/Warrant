@@ -79,7 +79,8 @@ def test_loop_back_focuses_on_gaps_whatever_the_flag_says():
     )
     messages = researcher._build_initial_input("Q", ["sub1"], critique)
     user = messages[1]["content"]
-    assert "battery cost" in user and "latency" in user
+    gaps = user.split("<<<UNTRUSTED_DATA>>>")[1].split("<<<END_UNTRUSTED_DATA>>>")[0]
+    assert "battery cost" in gaps and "latency" in gaps
     assert "sub1" not in user
 
 

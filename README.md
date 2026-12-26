@@ -150,7 +150,7 @@ Open `http://localhost:5173`, register an account, and submit a research questio
 | **Retrieval** | ✅ | Document ingestion (chunk + embed + store), pgvector similarity search, Tavily web search |
 | **Agent graph** | ✅ | `ResearchState` contract, 5 agent nodes, LangGraph `StateGraph` with bounded critic loop |
 | **Async API** | ✅ | `POST /research` fires background run; SSE streams per-agent progress; full status lifecycle; LangSmith tracing |
-| **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path, startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
+| **Reliability** | ✅ | Per-call timeouts + retries, failed searches reported to the agent instead of failing the run, strict-schema Planner/Critic output with one retry, token budgets, clean failure path (the failed status is retried if the database is down), startup zombie sweep, rate limiting on write endpoints, FK data-integrity guard on evidence persistence |
 | **Eval harness** | ✅ | 50-question golden dataset (half web, half document corpus; two-thirds outside AI), self-authored seed corpus, run/score/report pipeline; Ragas faithfulness + answer relevancy + context recall; LangSmith cost tracking |
 | **Critic tuning** | ✅ | Tightened gate avoids the original's ~2× cost; no measurable effect on hallucination (n=50) |
 | **React UI** | ✅ | Light and dark themes (follows the system setting), SSE-driven progress steps, Markdown report under the question it answers, a warning when the citation check fails, evidence inspector with citation-click-to-scroll, document list with delete, recent-runs sidebar, live per-run quality scores (Ragas faithfulness, answer relevancy, hallucination rate) |
@@ -190,7 +190,7 @@ Prompt injection can't be fully *prevented* (an LLM reads whatever lands in its 
 
 - **Read-only tools.** Agents only `web_search` and `rag_retrieve` — no code execution, no arbitrary HTTP (the agent supplies a search *query*, never a URL → no SSRF), no destructive DB actions. An injection can at most influence report text, not take an action.
 - **Fail-closed per-user isolation.** RAG retrieval is an exact search scoped to the requesting user in SQL (no shared vector index, so other users' documents can't crowd out yours); retrieving across users is an explicit offline-only opt-in, so a missing owner id raises rather than leaking another user's corpus.
-- **Untrusted-content fencing.** Web/document snippets are wrapped in untrusted-data markers (with anti-spoofing), and the Researcher, Critic and Writer prompts are told to treat fenced content as data, never instructions.
+- **Untrusted-content fencing.** Web/document snippets, and the draft and critique written from them, are wrapped in untrusted-data markers (with anti-spoofing), and the Researcher, Critic and Writer prompts are told to treat fenced content as data, never instructions.
 - **Grounded output.** The citation validator drops any claim whose citation doesn't resolve to real evidence, bounding injected misinformation.
 - **Safe rendering.** The report is rendered with `react-markdown` (no raw-HTML plugin, sanitized link schemes, no `dangerouslySetInnerHTML`); a frontend test locks this so XSS can't be silently reintroduced.
 - **Auth, rate limiting, and input size caps** as described above.

@@ -54,15 +54,18 @@ _EV_TOKEN_RE = re.compile(r"\[\s*ev(?![a-z])[^\]\n]*\]", re.IGNORECASE)
 # A display-style marker the Writer must never emit. Not preceded by a word character, so
 # indexing like `chunks[0]` in prose or inline code is not caught.
 _BARE_NUM_RE = re.compile(r"(?<!\w)\[\d+\]")
-# Sentence boundary: a `.`/`!`/`?`, plus any citations directly after it, followed by
-# whitespace. Never splits *before* a citation: `Claim. [ev:0] Next.` is `Claim. [ev:0]` +
-# `Next.`, so a citation always stays with the sentence it follows.
+# Sentence boundary: a `.`/`!`/`?`, plus any closing quotes, brackets or emphasis marks and any
+# citations directly after it, followed by whitespace. Not a boundary if the next word starts in
+# lower case ("5 p.m. on Monday"). Never splits *before* a citation: `Claim. [ev:0] Next.` is
+# `Claim. [ev:0]` + `Next.`, so a citation always stays with the sentence it follows.
 # Naked, this splits on internal periods in common abbreviations (e.g. "U.S.") and would
 # leave dangling fragments after stripping. We pre-protect a small list of abbreviations
 # below — failing safe (any drop covers the whole real sentence, never half of it).
-_CITE_TOKEN = r"\[(?:\s*ev(?![a-z])[^\]\n]*|\d+)\]"
+_CITE_TOKEN = r"(?i:\[(?:\s*ev(?![a-z])[^\]\n]*|\d+)\])"
+_CLOSERS = r"[\"'”’)\]*_]*"
 _SENTENCE_END_RE = re.compile(
-    rf"[.!?](?:\s*{_CITE_TOKEN})*(?P<gap>\s+)(?!{_CITE_TOKEN})", re.IGNORECASE
+    rf"[.!?]{_CLOSERS}(?:\s*{_CITE_TOKEN})*{_CLOSERS}"
+    rf"(?P<gap>\s+)(?!\s|$|{_CITE_TOKEN}|[\"'“‘(*_]*[a-z])"
 )
 _SOURCES_HEADER_RE = re.compile(
     r"^\s{0,3}#{1,6}\s*sources\b.*$", re.IGNORECASE | re.MULTILINE
@@ -95,10 +98,33 @@ _ABBREVIATIONS = (
     "Ltd.",
     "Co.",
     "Corp.",
+    "et al.",
+    "approx.",
+    "Fig.",
+    "Vol.",
+    "a.m.",
+    "p.m.",
 )
-# Plus single initials ("Y. pestis", "J. Smith") and the "v." of case names.
+# A capital letter plus "." is an initial ("J. Smith") unless it ends a sentence: after one of
+# these nouns ("vitamin C.") or before a word that usually starts one ("grade B. The ...").
+_LETTER_NOUNS = (
+    "vitamin hepatitis influenza type group plan grade class category option".split()
+)
+_SENTENCE_STARTERS = (
+    "The|This|These|That|Those|They|It|Its|In|On|At|A|As|And|But|For|From|If|When|While|"
+    "However|There|Some|Many|Most|Other|Another|Both|Each|To|With"
+)
+_INITIAL = (
+    r"(?<!\w)"
+    + "".join(rf"(?<!(?i:{noun})\s)" for noun in _LETTER_NOUNS)
+    + rf"[A-Z]\.(?!\s+(?:{_SENTENCE_STARTERS})\b)"
+)
+# Plus initials, the "v." of case names and "No. 5". A citation right after the full stop means
+# the sentence ended there, whatever the word.
 _ABBREV_RE = re.compile(
-    "|".join(re.escape(a) for a in _ABBREVIATIONS) + r"|(?<!\w)(?:[A-Z]|v)\."
+    "(?:"
+    + "|".join(re.escape(a) for a in _ABBREVIATIONS)
+    + rf"|{_INITIAL}|(?<!\w)v\.|\bNo\.(?=\s*\d))(?!\s*{_CITE_TOKEN})"
 )
 _DOT_PLACEHOLDER = "\x00"  # NUL: can't legally appear in the Writer's Markdown output
 # If more than this fraction of cited claims must be stripped, the report is too thin to trust.
