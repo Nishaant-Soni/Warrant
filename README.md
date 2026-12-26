@@ -190,7 +190,7 @@ Prompt injection can't be fully *prevented* (an LLM reads whatever lands in its 
 
 - **Read-only tools.** Agents only `web_search` and `rag_retrieve` — no code execution, no arbitrary HTTP (the agent supplies a search *query*, never a URL → no SSRF), no destructive DB actions. An injection can at most influence report text, not take an action.
 - **Fail-closed per-user isolation.** RAG retrieval is an exact search scoped to the requesting user in SQL (no shared vector index, so other users' documents can't crowd out yours); retrieving across users is an explicit offline-only opt-in, so a missing owner id raises rather than leaking another user's corpus.
-- **Untrusted-content fencing.** Web/document snippets are wrapped in untrusted-data markers (with anti-spoofing), and both the Researcher and Writer prompts are told to treat fenced content as data, never instructions.
+- **Untrusted-content fencing.** Web/document snippets are wrapped in untrusted-data markers (with anti-spoofing), and the Researcher, Critic and Writer prompts are told to treat fenced content as data, never instructions.
 - **Grounded output.** The citation validator drops any claim whose citation doesn't resolve to real evidence, bounding injected misinformation.
 - **Safe rendering.** The report is rendered with `react-markdown` (no raw-HTML plugin, sanitized link schemes, no `dangerouslySetInnerHTML`); a frontend test locks this so XSS can't be silently reintroduced.
 - **Auth, rate limiting, and input size caps** as described above.

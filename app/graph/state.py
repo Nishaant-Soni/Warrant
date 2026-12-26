@@ -53,9 +53,9 @@ def _merge_evidence(existing: list[Evidence], new: list[Evidence]) -> list[Evide
 class Critique(BaseModel):
     """The Critic's verdict on a research pass (PRD §6).
 
-    `needs_more_research` drives the bounded critic loop in 2.7: when it is True and the
-    iteration cap has not been hit, control routes back to the Researcher to fill the
-    named gaps; otherwise the graph proceeds to the Writer.
+    `groundedness` and `gaps` drive the bounded critic loop (see `_route_after_critic`): on a
+    loop-back the Researcher fills the named gaps. `needs_more_research` is the model's own
+    opinion, kept for observability only.
     """
 
     groundedness: float = Field(

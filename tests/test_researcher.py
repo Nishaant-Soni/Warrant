@@ -71,6 +71,18 @@ def test_tool_loop_executes_calls_and_accumulates_evidence(recorded_retrievers):
     assert recorded_retrievers == [("web", "q1"), ("rag", "q2")]
 
 
+def test_loop_back_focuses_on_gaps_whatever_the_flag_says():
+    # The graph loops back on groundedness + gaps, not on needs_more_research, so a second
+    # pass with the flag off must still target the gaps instead of redoing the plan.
+    critique = Critique(
+        groundedness=0.4, needs_more_research=False, gaps=["battery cost", "latency"]
+    )
+    messages = researcher._build_initial_input("Q", ["sub1"], critique)
+    user = messages[1]["content"]
+    assert "battery cost" in user and "latency" in user
+    assert "sub1" not in user
+
+
 def test_loop_back_prompt_narrows_to_critic_gaps(recorded_retrievers):
     provider = _ScriptedProvider([_response([], text="done")])
     critique = Critique(

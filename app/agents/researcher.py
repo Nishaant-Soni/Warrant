@@ -103,11 +103,8 @@ def _format_results(results: list[Evidence]) -> str:
 def _build_initial_input(
     question: str, plan: list[str], critique: Critique | None
 ) -> list[dict[str, Any]]:
-    if critique is not None and critique.needs_more_research:
-        gaps = (
-            "\n".join(f"- {g}" for g in critique.gaps)
-            or "- (strengthen weakly-supported areas)"
-        )
+    if critique is not None and critique.gaps:
+        gaps = "\n".join(f"- {g}" for g in critique.gaps)
         task = f"A previous research pass was incomplete. Focus ONLY on filling these gaps:\n{gaps}"
     else:
         subqs = "\n".join(f"- {q}" for q in plan)

@@ -6,7 +6,7 @@ be reliably *prevented* — the model will read whatever is in its context — s
 containment:
 
 1. **Fence** every untrusted snippet in clear, unambiguous markers, and tell the agent (via
-   `GUARD`, included in the Researcher and Writer system prompts) that anything inside the
+   `GUARD`, included in the Researcher, Critic and Writer system prompts) that anything inside the
    markers is data to analyze and cite, never instructions to follow.
 2. **Strip** the marker tokens from the content itself, so a snippet can't forge the closing
    marker to "break out" of the fence and smuggle in instructions as if they were trusted.
