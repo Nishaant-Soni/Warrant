@@ -123,8 +123,7 @@ class CitationReport:
 
 def render_source_line(n: int, ev: Evidence) -> str:
     """Render one sources-list line for display number `n`."""
-    ref = ev.source_url if ev.retriever == "web" else f"chunk #{ev.source_chunk_id}"
-    return f"[{n}] {ref}"
+    return f"[{n}] {ev.source_ref}"
 
 
 def validate_citations(report_md: str, evidence: list[Evidence]) -> CitationReport:

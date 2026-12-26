@@ -17,6 +17,7 @@ class Evidence(BaseModel):
     claim: str = ""  # the asserted claim; filled by the Researcher, empty at retrieval
     source_url: str | None = None
     source_chunk_id: int | None = None
+    source_title: str | None = None  # rag only: "notes.pdf (passage 3)"
 
     @model_validator(mode="after")
     def _require_matching_source(self) -> "Evidence":
@@ -25,3 +26,8 @@ class Evidence(BaseModel):
         if self.retriever == "rag" and self.source_chunk_id is None:
             raise ValueError("rag evidence requires source_chunk_id")
         return self
+
+    @property
+    def source_ref(self) -> str:
+        """How this source is written in the report: its URL, or its document and passage."""
+        return self.source_url or self.source_title or f"chunk #{self.source_chunk_id}"

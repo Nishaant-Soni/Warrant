@@ -96,10 +96,7 @@ def _format_results(results: list[Evidence]) -> str:
     if not results:
         return "No results found."
     return "\n".join(
-        wrap_untrusted(
-            f"{ev.content} (source: {ev.source_url or f'chunk #{ev.source_chunk_id}'})"
-        )
-        for ev in results
+        wrap_untrusted(f"{ev.content} (source: {ev.source_ref})") for ev in results
     )
 
 

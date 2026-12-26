@@ -142,7 +142,10 @@ def test_persist_nulls_dangling_chunk_reference():
         "evidence": [
             Evidence(content="web", source_url="https://e.com", retriever="web"),
             Evidence(
-                content="good rag", source_chunk_id=valid_chunk_id, retriever="rag"
+                content="good rag",
+                source_chunk_id=valid_chunk_id,
+                source_title="notes.pdf (passage 1)",
+                retriever="rag",
             ),
             Evidence(
                 content="dangling rag",
@@ -166,6 +169,7 @@ def test_persist_nulls_dangling_chunk_reference():
         }
         assert len(rows) == 3
         assert rows["good rag"].source_chunk_id == valid_chunk_id  # valid kept
+        assert rows["good rag"].source_title == "notes.pdf (passage 1)"
         assert rows["dangling rag"].source_chunk_id is None  # dangling nulled
         assert rows["dangling rag"].retriever == "rag"  # content/retriever preserved
         assert db.get(ResearchSession, session_id).status == "done"

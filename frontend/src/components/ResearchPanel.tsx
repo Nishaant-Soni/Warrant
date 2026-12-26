@@ -80,6 +80,17 @@ function MetricsRow({ state }: { state: MetricsState }) {
   );
 }
 
+function missingSource(ref: string): EvidenceItem {
+  return {
+    claim: null,
+    content: "This source is no longer available.",
+    source_url: null,
+    source_chunk_id: null,
+    source_title: ref,
+    retriever: "rag",
+  };
+}
+
 function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem[] {
   const sourcesMatch = reportMd.match(/^##\s*Sources\s*\n([\s\S]*)$/im);
   if (!sourcesMatch) return all;
@@ -89,14 +100,17 @@ function buildCitedEvidence(reportMd: string, all: EvidenceItem[]): EvidenceItem
     const match = line.match(/^\[(\d+)\]\s+(.+)$/);
     if (!match) continue;
     const ref = match[2].trim();
-    let found: EvidenceItem | undefined;
-    if (ref.startsWith("chunk #")) {
-      const chunkId = parseInt(ref.slice(7), 10);
-      found = all.find((item) => item.source_chunk_id === chunkId);
-    } else {
-      found = all.find((item) => item.source_url === ref);
-    }
-    if (found) cited.push(found);
+    // Skip items already used: two documents with the same name share a source title.
+    const found = all.find(
+      (item) =>
+        !cited.includes(item) &&
+        (item.source_url === ref ||
+          item.source_title === ref ||
+          // Reports written before sources carried document names.
+          `chunk #${item.source_chunk_id}` === ref),
+    );
+    // Position in this list is the citation number, so an unmatched source keeps its place.
+    cited.push(found ?? missingSource(ref));
   }
   return cited.length > 0 ? cited : all;
 }
@@ -221,8 +235,10 @@ function EvidencePanel({ evidence, highlightN, itemRefs }: EvidencePanelProps) {
                   >
                     {item.retriever}
                   </span>
-                  {item.source_chunk_id != null && !item.source_url && (
-                    <span className="text-[11px] text-slate-500">chunk #{item.source_chunk_id}</span>
+                  {!item.source_url && (item.source_title || item.source_chunk_id != null) && (
+                    <span className="min-w-0 break-words text-[11px] text-slate-400">
+                      {item.source_title ?? `chunk #${item.source_chunk_id}`}
+                    </span>
                   )}
                 </div>
 

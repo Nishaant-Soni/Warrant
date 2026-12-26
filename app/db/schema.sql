@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS evidence (
     -- by it (and the row stays useful — its content is preserved). Pairs with the persist-time
     -- guard in app/graph/runner.py that nulls references to chunks that no longer exist.
     source_chunk_id  BIGINT REFERENCES chunks(id) ON DELETE SET NULL,
+    -- "notes.pdf (passage 3)". Kept here so the source name survives deleting the document.
+    source_title     TEXT,
     retriever        TEXT NOT NULL,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -58,6 +60,10 @@ CREATE TABLE IF NOT EXISTS evidence (
 ALTER TABLE evidence DROP CONSTRAINT IF EXISTS evidence_source_chunk_id_fkey;
 ALTER TABLE evidence ADD CONSTRAINT evidence_source_chunk_id_fkey
     FOREIGN KEY (source_chunk_id) REFERENCES chunks(id) ON DELETE SET NULL;
+
+ALTER TABLE evidence ADD COLUMN IF NOT EXISTS source_title TEXT;
+-- Deleting a document unlinks evidence chunk by chunk; without this, each one scans the table.
+CREATE INDEX IF NOT EXISTS idx_evidence_source_chunk_id ON evidence(source_chunk_id);
 
 CREATE TABLE IF NOT EXISTS reports (
     id                BIGSERIAL PRIMARY KEY,

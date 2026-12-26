@@ -160,3 +160,44 @@ describe("ResearchPanel uncited count", () => {
     expect(pills().some((p) => p?.includes("uncited"))).toBe(false);
   });
 });
+
+describe("ResearchPanel document sources", () => {
+  const rag = (content: string, title: string | null, chunkId: number | null) => ({
+    claim: null,
+    content,
+    source_url: null,
+    source_chunk_id: chunkId,
+    source_title: title,
+    retriever: "rag",
+  });
+  const rail = () =>
+    Array.from(container.querySelectorAll("aside .divide-y > div")).map((d) => d.textContent);
+
+  it("matches sources by document name, even after the document was deleted", async () => {
+    api.getEvidence.mockResolvedValue([
+      rag("uncited text", "other.txt (passage 1)", 1),
+      rag("cited text", "notes.pdf (passage 3)", null),
+    ]);
+    api.getResearch.mockResolvedValue(
+      detail({ ...SCORED, metrics_pending: false, report_md: "A [1].\n\n## Sources\n[1] notes.pdf (passage 3)" }),
+    );
+    await renderDoneRun();
+    expect(rail()).toHaveLength(1);
+    expect(rail()[0]).toContain("notes.pdf (passage 3)");
+    expect(rail()[0]).toContain("cited text");
+  });
+
+  it("keeps later citation numbers aligned when an old source can't be found", async () => {
+    api.getEvidence.mockResolvedValue([rag("orphan", null, null), rag("second", null, 8)]);
+    api.getResearch.mockResolvedValue(
+      detail({
+        ...SCORED,
+        metrics_pending: false,
+        report_md: "A [1]. B [2].\n\n## Sources\n[1] chunk #7\n[2] chunk #8",
+      }),
+    );
+    await renderDoneRun();
+    expect(rail()[0]).toContain("no longer available");
+    expect(rail()[1]).toContain("second");
+  });
+});

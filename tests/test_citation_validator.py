@@ -280,6 +280,8 @@ def test_render_source_line_for_web_and_rag():
     rag = Evidence(content="y", retriever="rag", source_chunk_id=42)
     assert render_source_line(1, web) == "[1] https://a.example"
     assert render_source_line(3, rag) == "[3] chunk #42"
+    named = rag.model_copy(update={"source_title": "notes.pdf (passage 3)"})
+    assert render_source_line(3, named) == "[3] notes.pdf (passage 3)"
 
 
 def test_node_writes_all_state_signals():

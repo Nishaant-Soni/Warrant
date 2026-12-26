@@ -119,6 +119,25 @@ export async function postDocumentFile(file: File): Promise<DocumentResponse> {
   return (await res.json()) as DocumentResponse;
 }
 
+export interface DocumentSummary {
+  document_id: number;
+  title: string | null;
+  chunks: number;
+  created_at: string; // ISO 8601
+}
+
+export async function listDocuments(): Promise<DocumentSummary[]> {
+  return request("/documents");
+}
+
+// Returns 204 with no body, so this can't go through `request`, which parses JSON.
+export async function deleteDocument(documentId: number): Promise<void> {
+  const res = await authFetch(`${API_URL}/documents/${documentId}`, { method: "DELETE" });
+  if (!res.ok) {
+    throw new ApiError(res.status, await errorMessageFromResponse(res));
+  }
+}
+
 export interface ResearchDetail {
   session_id: number;
   status: string;
@@ -141,6 +160,7 @@ export interface EvidenceItem {
   content: string | null;
   source_url: string | null;
   source_chunk_id: number | null;
+  source_title: string | null; // corpus evidence: "notes.pdf (passage 3)"
   retriever: string;
 }
 
